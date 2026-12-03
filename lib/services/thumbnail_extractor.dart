@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
+import '../models/thumbnail_config.dart';
 import '../models/video_item.dart';
 import 'app_logger.dart';
 import 'cpu_affinity.dart';
@@ -120,7 +121,6 @@ class ThumbnailExtractor {
     );
   }
 
-  /// Computes timestamps for either Fast Keyframe Mode or Accurate Interval Mode.
   static List<double> computeTimestamps({
     required double durationSec,
     required int maxGridSlots,
@@ -170,18 +170,315 @@ class ThumbnailExtractor {
     };
   }
 
+  static String _buildVf({
+    required ScaleBackendPreference scaleBackend,
+    required int tileWidth,
+    required HwDownloadFormatPreference hwDownloadFormat,
+    required bool defaultGpuQsv,
+    required bool defaultGpuCuda,
+  }) {
+    final dlFmt = hwDownloadFormat.name;
+    final effectiveScale = switch (scaleBackend) {
+      ScaleBackendPreference.auto => defaultGpuQsv
+          ? ScaleBackendPreference.gpuQsv
+          : defaultGpuCuda
+              ? ScaleBackendPreference.gpuCuda
+              : ScaleBackendPreference.cpuFastBilinear,
+      _ => scaleBackend,
+    };
+
+    return switch (effectiveScale) {
+      ScaleBackendPreference.gpuQsv =>
+        'scale_qsv=w=$tileWidth:h=-1,hwdownload,format=$dlFmt',
+      ScaleBackendPreference.gpuCuda =>
+        'scale_cuda=w=$tileWidth:h=-1,hwdownload,format=$dlFmt',
+      ScaleBackendPreference.gpuVulkan =>
+        'scale_vulkan=w=$tileWidth:h=-1,hwdownload,format=$dlFmt',
+      ScaleBackendPreference.gpuLibplacebo =>
+        'libplacebo=w=$tileWidth:h=-1:force_original_aspect_ratio=decrease',
+      ScaleBackendPreference.cpuFastBilinear =>
+        'scale=$tileWidth:-2:flags=fast_bilinear',
+      ScaleBackendPreference.cpuBilinear => 'scale=$tileWidth:-2:flags=bilinear',
+      ScaleBackendPreference.cpuBicubic => 'scale=$tileWidth:-2:flags=bicubic',
+      ScaleBackendPreference.cpuLanczos => 'scale=$tileWidth:-2:flags=lanczos',
+      ScaleBackendPreference.auto => 'scale=$tileWidth:-2:flags=fast_bilinear',
+    };
+  }
+
+  static int? _resolveTargetAdapterIndex(
+    List<GpuDevice> detectedGpus,
+    String selectedGpuId,
+  ) {
+    if (detectedGpus.isEmpty) return null;
+    if (selectedGpuId.isNotEmpty) {
+      final matched = detectedGpus.where((g) => g.id == selectedGpuId).toList();
+      if (matched.isNotEmpty) return matched.first.adapterIndex;
+    }
+    final ordered = List<GpuDevice>.from(detectedGpus)
+      ..sort((a, b) {
+        if (a.isIntegrated != b.isIntegrated) {
+          return a.isIntegrated ? 1 : -1;
+        }
+        return a.adapterIndex.compareTo(b.adapterIndex);
+      });
+    return ordered.first.adapterIndex;
+  }
+
+  static List<_DecodeProfile> _profilesForManualMode({
+    required DecodeModePreference mode,
+    required String codecUpper,
+    required int tileWidth,
+    required int? adapterIndex,
+    required ScaleBackendPreference scaleBackend,
+    required HwDownloadFormatPreference hwDownloadFormat,
+  }) {
+    final qsvCodec = _qsvCodecFor(codecUpper);
+    final cuvidCodec = _cuvidCodecFor(codecUpper);
+    final idxStr = adapterIndex?.toString();
+
+    final cpuVf = _buildVf(
+      scaleBackend: scaleBackend,
+      tileWidth: tileWidth,
+      hwDownloadFormat: hwDownloadFormat,
+      defaultGpuQsv: false,
+      defaultGpuCuda: false,
+    );
+
+    final cpuProfile = _DecodeProfile(
+      backend: DecoderBackend.cpuDecode,
+      name: 'cpu',
+      inputArgs: const [],
+      vfArg: 'scale=$tileWidth:-2:flags=fast_bilinear',
+    );
+
+    switch (mode) {
+      case DecodeModePreference.cpu:
+        return [
+          _DecodeProfile(
+            backend: DecoderBackend.cpuDecode,
+            name: 'cpu',
+            inputArgs: const [],
+            vfArg: cpuVf,
+          ),
+        ];
+
+      case DecodeModePreference.qsvScale:
+        final vf = _buildVf(
+          scaleBackend: scaleBackend,
+          tileWidth: tileWidth,
+          hwDownloadFormat: hwDownloadFormat,
+          defaultGpuQsv: true,
+          defaultGpuCuda: false,
+        );
+        return [
+          if (qsvCodec != null)
+            _DecodeProfile(
+              backend: DecoderBackend.gpuDecode,
+              name: '$qsvCodec+hw',
+              inputArgs: [
+                if (idxStr != null) ...[
+                  '-init_hw_device',
+                  'd3d11va=d3d:$idxStr',
+                  '-init_hw_device',
+                  'qsv=hw@d3d',
+                ],
+                '-hwaccel',
+                'qsv',
+                '-hwaccel_output_format',
+                'qsv',
+                '-c:v',
+                qsvCodec,
+              ],
+              vfArg: vf,
+            ),
+          _DecodeProfile(
+            backend: DecoderBackend.gpuDecode,
+            name: 'qsv+hw',
+            inputArgs: [
+              if (idxStr != null) ...[
+                '-init_hw_device',
+                'd3d11va=d3d:$idxStr',
+                '-init_hw_device',
+                'qsv=hw@d3d',
+              ],
+              '-hwaccel',
+              'qsv',
+              '-hwaccel_output_format',
+              'qsv',
+            ],
+            vfArg: vf,
+          ),
+          cpuProfile,
+        ];
+
+      case DecodeModePreference.qsv:
+        return [
+          if (qsvCodec != null)
+            _DecodeProfile(
+              backend: DecoderBackend.gpuDecode,
+              name: qsvCodec,
+              inputArgs: [
+                if (idxStr != null) ...[
+                  '-init_hw_device',
+                  'd3d11va=d3d:$idxStr',
+                  '-init_hw_device',
+                  'qsv=hw@d3d',
+                ],
+                '-hwaccel',
+                'qsv',
+                '-c:v',
+                qsvCodec,
+              ],
+              vfArg: cpuVf,
+            ),
+          _DecodeProfile(
+            backend: DecoderBackend.gpuDecode,
+            name: 'qsv',
+            inputArgs: ['-hwaccel', 'qsv'],
+            vfArg: cpuVf,
+          ),
+          cpuProfile,
+        ];
+
+      case DecodeModePreference.cudaScale:
+        final vf = _buildVf(
+          scaleBackend: scaleBackend,
+          tileWidth: tileWidth,
+          hwDownloadFormat: hwDownloadFormat,
+          defaultGpuQsv: false,
+          defaultGpuCuda: true,
+        );
+        return [
+          if (cuvidCodec != null)
+            _DecodeProfile(
+              backend: DecoderBackend.gpuDecode,
+              name: '$cuvidCodec+hw',
+              inputArgs: [
+                '-hwaccel',
+                'cuda',
+                '-hwaccel_output_format',
+                'cuda',
+                '-c:v',
+                cuvidCodec,
+              ],
+              vfArg: vf,
+            ),
+          _DecodeProfile(
+            backend: DecoderBackend.gpuDecode,
+            name: 'cuda+hw',
+            inputArgs: ['-hwaccel', 'cuda', '-hwaccel_output_format', 'cuda'],
+            vfArg: vf,
+          ),
+          cpuProfile,
+        ];
+
+      case DecodeModePreference.cuda:
+        return [
+          if (cuvidCodec != null)
+            _DecodeProfile(
+              backend: DecoderBackend.gpuDecode,
+              name: cuvidCodec,
+              inputArgs: ['-hwaccel', 'cuda', '-c:v', cuvidCodec],
+              vfArg: cpuVf,
+            ),
+          _DecodeProfile(
+            backend: DecoderBackend.gpuDecode,
+            name: 'cuda',
+            inputArgs: ['-hwaccel', 'cuda'],
+            vfArg: cpuVf,
+          ),
+          cpuProfile,
+        ];
+
+      case DecodeModePreference.d3d12va:
+        return [
+          _DecodeProfile(
+            backend: DecoderBackend.gpuAccel,
+            name: idxStr != null ? 'd3d12va#$idxStr' : 'd3d12va',
+            inputArgs: [
+              '-hwaccel',
+              'd3d12va',
+              if (idxStr != null) ...['-hwaccel_device', idxStr],
+            ],
+            vfArg: cpuVf,
+          ),
+          cpuProfile,
+        ];
+
+      case DecodeModePreference.d3d11va:
+        return [
+          _DecodeProfile(
+            backend: DecoderBackend.gpuAccel,
+            name: idxStr != null ? 'd3d11va#$idxStr' : 'd3d11va',
+            inputArgs: [
+              '-hwaccel',
+              'd3d11va',
+              if (idxStr != null) ...['-hwaccel_device', idxStr],
+            ],
+            vfArg: cpuVf,
+          ),
+          cpuProfile,
+        ];
+
+      case DecodeModePreference.dxva2:
+        return [
+          _DecodeProfile(
+            backend: DecoderBackend.gpuAccel,
+            name: idxStr != null ? 'dxva2#$idxStr' : 'dxva2',
+            inputArgs: [
+              '-hwaccel',
+              'dxva2',
+              if (idxStr != null) ...['-hwaccel_device', idxStr],
+            ],
+            vfArg: cpuVf,
+          ),
+          cpuProfile,
+        ];
+
+      case DecodeModePreference.vulkan:
+        return [
+          _DecodeProfile(
+            backend: DecoderBackend.gpuDecode,
+            name: 'vulkan',
+            inputArgs: ['-hwaccel', 'vulkan'],
+            vfArg: cpuVf,
+          ),
+          cpuProfile,
+        ];
+
+      case DecodeModePreference.auto:
+        return [cpuProfile];
+    }
+  }
+
   static List<_DecodeProfile> _profilesForGpu(
     GpuDevice gpu,
     String codecUpper,
     int tileWidth,
+    ScaleBackendPreference scaleBackend,
+    HwDownloadFormatPreference hwDownloadFormat,
   ) {
-    final cpuScale = 'scale=$tileWidth:-2:flags=fast_bilinear';
     final idxStr = gpu.adapterIndex.toString();
     final qsvCodec = _qsvCodecFor(codecUpper);
     final cuvidCodec = _cuvidCodecFor(codecUpper);
 
+    final cpuVf = _buildVf(
+      scaleBackend: scaleBackend,
+      tileWidth: tileWidth,
+      hwDownloadFormat: hwDownloadFormat,
+      defaultGpuQsv: false,
+      defaultGpuCuda: false,
+    );
+
     switch (gpu.vendor) {
       case GpuVendor.nvidia:
+        final cudaVf = _buildVf(
+          scaleBackend: scaleBackend,
+          tileWidth: tileWidth,
+          hwDownloadFormat: hwDownloadFormat,
+          defaultGpuQsv: false,
+          defaultGpuCuda: true,
+        );
         return [
           if (cuvidCodec != null)
             _DecodeProfile(
@@ -195,23 +492,30 @@ class ThumbnailExtractor {
                 '-c:v',
                 cuvidCodec,
               ],
-              vfArg: 'scale_cuda=w=$tileWidth:h=-1,hwdownload,format=nv12,format=bgr24',
+              vfArg: cudaVf,
             ),
           _DecodeProfile(
             backend: DecoderBackend.gpuDecode,
             name: 'cuda',
             inputArgs: ['-hwaccel', 'cuda'],
-            vfArg: cpuScale,
+            vfArg: cpuVf,
           ),
           _DecodeProfile(
             backend: DecoderBackend.gpuAccel,
             name: 'd3d11va#$idxStr',
             inputArgs: ['-hwaccel', 'd3d11va', '-hwaccel_device', idxStr],
-            vfArg: cpuScale,
+            vfArg: cpuVf,
           ),
         ];
 
       case GpuVendor.intel:
+        final qsvVf = _buildVf(
+          scaleBackend: scaleBackend,
+          tileWidth: tileWidth,
+          hwDownloadFormat: hwDownloadFormat,
+          defaultGpuQsv: true,
+          defaultGpuCuda: false,
+        );
         return [
           if (qsvCodec != null)
             _DecodeProfile(
@@ -229,7 +533,7 @@ class ThumbnailExtractor {
                 '-c:v',
                 qsvCodec,
               ],
-              vfArg: 'scale_qsv=w=$tileWidth:h=-1,hwdownload,format=nv12,format=bgr24',
+              vfArg: qsvVf,
             ),
           if (qsvCodec != null)
             _DecodeProfile(
@@ -245,55 +549,54 @@ class ThumbnailExtractor {
                 '-c:v',
                 qsvCodec,
               ],
-              vfArg: cpuScale,
+              vfArg: cpuVf,
             ),
           _DecodeProfile(
             backend: DecoderBackend.gpuDecode,
             name: 'qsv',
             inputArgs: ['-hwaccel', 'qsv'],
-            vfArg: cpuScale,
+            vfArg: cpuVf,
           ),
           _DecodeProfile(
             backend: DecoderBackend.gpuAccel,
             name: 'd3d11va#$idxStr',
             inputArgs: ['-hwaccel', 'd3d11va', '-hwaccel_device', idxStr],
-            vfArg: cpuScale,
+            vfArg: cpuVf,
           ),
           _DecodeProfile(
             backend: DecoderBackend.gpuDecode,
             name: 'vulkan',
             inputArgs: ['-hwaccel', 'vulkan'],
-            vfArg: cpuScale,
+            vfArg: cpuVf,
           ),
         ];
 
       case GpuVendor.amd:
       case GpuVendor.other:
-        // On Windows, AMD discrete & integrated GPUs decode via D3D12VA/D3D11VA/DXVA2/Vulkan
         return [
           _DecodeProfile(
             backend: DecoderBackend.gpuDecode,
             name: 'd3d12va#$idxStr',
             inputArgs: ['-hwaccel', 'd3d12va', '-hwaccel_device', idxStr],
-            vfArg: cpuScale,
+            vfArg: cpuVf,
           ),
           _DecodeProfile(
             backend: DecoderBackend.gpuDecode,
             name: 'd3d11va#$idxStr',
             inputArgs: ['-hwaccel', 'd3d11va', '-hwaccel_device', idxStr],
-            vfArg: cpuScale,
+            vfArg: cpuVf,
           ),
           _DecodeProfile(
             backend: DecoderBackend.gpuDecode,
             name: 'vulkan',
             inputArgs: ['-hwaccel', 'vulkan'],
-            vfArg: cpuScale,
+            vfArg: cpuVf,
           ),
           _DecodeProfile(
             backend: DecoderBackend.gpuAccel,
             name: 'dxva2#$idxStr',
             inputArgs: ['-hwaccel', 'dxva2', '-hwaccel_device', idxStr],
-            vfArg: cpuScale,
+            vfArg: cpuVf,
           ),
         ];
     }
@@ -304,17 +607,42 @@ class ThumbnailExtractor {
     required int tileWidth,
     required List<GpuDevice> detectedGpus,
     required String selectedGpuId,
+    required DecodeModePreference selectedDecodeMode,
+    required ScaleBackendPreference scaleBackend,
+    required HwDownloadFormatPreference hwDownloadFormat,
   }) {
-    final cpuScale = 'scale=$tileWidth:-2:flags=fast_bilinear';
+    if (selectedDecodeMode != DecodeModePreference.auto) {
+      return _profilesForManualMode(
+        mode: selectedDecodeMode,
+        codecUpper: codecUpper,
+        tileWidth: tileWidth,
+        adapterIndex: _resolveTargetAdapterIndex(detectedGpus, selectedGpuId),
+        scaleBackend: scaleBackend,
+        hwDownloadFormat: hwDownloadFormat,
+      );
+    }
+
+    final cpuVf = _buildVf(
+      scaleBackend: scaleBackend,
+      tileWidth: tileWidth,
+      hwDownloadFormat: hwDownloadFormat,
+      defaultGpuQsv: false,
+      defaultGpuCuda: false,
+    );
     final profiles = <_DecodeProfile>[];
 
     if (selectedGpuId.isNotEmpty) {
       final matched = detectedGpus.where((g) => g.id == selectedGpuId).toList();
       if (matched.isNotEmpty) {
-        profiles.addAll(_profilesForGpu(matched.first, codecUpper, tileWidth));
+        profiles.addAll(_profilesForGpu(
+          matched.first,
+          codecUpper,
+          tileWidth,
+          scaleBackend,
+          hwDownloadFormat,
+        ));
       }
     } else if (detectedGpus.isNotEmpty) {
-      // Auto priority: discrete GPUs first, then integrated GPUs
       final ordered = List<GpuDevice>.from(detectedGpus)
         ..sort((a, b) {
           if (a.isIntegrated != b.isIntegrated) {
@@ -323,10 +651,15 @@ class ThumbnailExtractor {
           return a.adapterIndex.compareTo(b.adapterIndex);
         });
       for (final gpu in ordered) {
-        profiles.addAll(_profilesForGpu(gpu, codecUpper, tileWidth));
+        profiles.addAll(_profilesForGpu(
+          gpu,
+          codecUpper,
+          tileWidth,
+          scaleBackend,
+          hwDownloadFormat,
+        ));
       }
     } else {
-      // Generic fallback order if WMI returned nothing
       final qsvCodec = _qsvCodecFor(codecUpper);
       final cuvidCodec = _cuvidCodecFor(codecUpper);
       if (cuvidCodec != null) {
@@ -335,7 +668,7 @@ class ThumbnailExtractor {
             backend: DecoderBackend.gpuDecode,
             name: cuvidCodec,
             inputArgs: ['-hwaccel', 'cuda', '-c:v', cuvidCodec],
-            vfArg: cpuScale,
+            vfArg: cpuVf,
           ),
         );
       }
@@ -344,7 +677,7 @@ class ThumbnailExtractor {
           backend: DecoderBackend.gpuDecode,
           name: 'cuda',
           inputArgs: ['-hwaccel', 'cuda'],
-          vfArg: cpuScale,
+          vfArg: cpuVf,
         ),
       );
       if (qsvCodec != null) {
@@ -353,7 +686,7 @@ class ThumbnailExtractor {
             backend: DecoderBackend.gpuDecode,
             name: qsvCodec,
             inputArgs: ['-hwaccel', 'qsv', '-c:v', qsvCodec],
-            vfArg: cpuScale,
+            vfArg: cpuVf,
           ),
         );
       }
@@ -362,36 +695,35 @@ class ThumbnailExtractor {
           backend: DecoderBackend.gpuDecode,
           name: 'qsv',
           inputArgs: ['-hwaccel', 'qsv'],
-          vfArg: cpuScale,
+          vfArg: cpuVf,
         ),
         _DecodeProfile(
           backend: DecoderBackend.gpuAccel,
           name: 'd3d12va',
           inputArgs: ['-hwaccel', 'd3d12va'],
-          vfArg: cpuScale,
+          vfArg: cpuVf,
         ),
         _DecodeProfile(
           backend: DecoderBackend.gpuAccel,
           name: 'd3d11va',
           inputArgs: ['-hwaccel', 'd3d11va'],
-          vfArg: cpuScale,
+          vfArg: cpuVf,
         ),
         _DecodeProfile(
           backend: DecoderBackend.gpuAccel,
           name: 'dxva2',
           inputArgs: ['-hwaccel', 'dxva2'],
-          vfArg: cpuScale,
+          vfArg: cpuVf,
         ),
       ]);
     }
 
-    // Final CPU software decode fallback
     profiles.add(
       _DecodeProfile(
         backend: DecoderBackend.cpuDecode,
         name: 'cpu',
         inputArgs: const [],
-        vfArg: cpuScale,
+        vfArg: 'scale=$tileWidth:-2:flags=fast_bilinear',
       ),
     );
 
@@ -408,6 +740,13 @@ class ThumbnailExtractor {
     required double intervalSeconds,
     List<GpuDevice> detectedGpus = const [],
     String selectedGpuId = '',
+    DecodeModePreference selectedDecodeMode = DecodeModePreference.auto,
+    ScaleBackendPreference scaleBackend = ScaleBackendPreference.auto,
+    SeekStrategyPreference seekStrategy = SeekStrategyPreference.fastInputSeek,
+    PipeFormatPreference pipeFormat = PipeFormatPreference.bmp,
+    HwDownloadFormatPreference hwDownloadFormat =
+        HwDownloadFormatPreference.nv12,
+    int workerConcurrency = 0,
     CancellationToken? token,
   }) async {
     final timestamps = computeTimestamps(
@@ -438,7 +777,9 @@ class ThumbnailExtractor {
         videoPath: videoPath,
         timestamps: timestamps,
         profile: cpuProfile,
-        accurateSeek: false,
+        seekStrategy: SeekStrategyPreference.noAccurateSeek,
+        pipeFormat: PipeFormatPreference.bmp,
+        workerConcurrency: workerConcurrency,
         token: token,
       );
       return ExtractionResult(
@@ -454,6 +795,9 @@ class ThumbnailExtractor {
       tileWidth: tileWidth,
       detectedGpus: detectedGpus,
       selectedGpuId: selectedGpuId,
+      selectedDecodeMode: selectedDecodeMode,
+      scaleBackend: scaleBackend,
+      hwDownloadFormat: hwDownloadFormat,
     );
 
     final probe = await _probeAccurateDecoder(
@@ -461,6 +805,8 @@ class ThumbnailExtractor {
       videoPath: videoPath,
       timestampSec: firstTs,
       profiles: profiles,
+      seekStrategy: seekStrategy,
+      pipeFormat: pipeFormat,
       token: token,
     );
 
@@ -475,7 +821,7 @@ class ThumbnailExtractor {
 
     final results = List<ExtractedFrame?>.filled(timestamps.length, null);
     if (probe.firstFrameBytes != null) {
-      final img0 = await _decodeBmpToUiImage(probe.firstFrameBytes!, token);
+      final img0 = await _decodeBytesToUiImage(probe.firstFrameBytes!, token);
       if (img0 != null) {
         results[0] = ExtractedFrame(
           index: 0,
@@ -492,7 +838,9 @@ class ThumbnailExtractor {
         videoPath: videoPath,
         timestamps: restTimestamps,
         profile: probe.profile,
-        accurateSeek: true,
+        seekStrategy: seekStrategy,
+        pipeFormat: pipeFormat,
+        workerConcurrency: workerConcurrency,
         startIndex: 1,
         fallbackCpuProfile: profiles.last,
         token: token,
@@ -525,6 +873,8 @@ class ThumbnailExtractor {
     required String videoPath,
     required double timestampSec,
     required List<_DecodeProfile> profiles,
+    required SeekStrategyPreference seekStrategy,
+    required PipeFormatPreference pipeFormat,
     CancellationToken? token,
   }) async {
     for (final profile in profiles) {
@@ -536,13 +886,14 @@ class ThumbnailExtractor {
         videoPath: videoPath,
         timestampSec: timestampSec,
         profile: profile,
-        accurateSeek: true,
+        seekStrategy: seekStrategy,
+        pipeFormat: pipeFormat,
         captureStderr: true,
         token: token,
       );
       if (res.bytes != null && res.bytes!.isNotEmpty) {
         AppLogger.info(
-          'Accurate mode selected ${profile.backend.label} (${profile.name}) for $videoPath',
+          'Accurate mode selected ${profile.backend.label} (${profile.name}, vf=${profile.vfArg}, seek=${seekStrategy.name}, pipe=${pipeFormat.name}) for $videoPath',
         );
         return _AccurateProbeResult(
           profile: profile,
@@ -550,7 +901,7 @@ class ThumbnailExtractor {
         );
       } else if (res.stderrText != null && res.stderrText!.isNotEmpty) {
         AppLogger.warn(
-          'Probe ${profile.name} failed for $videoPath: ${res.stderrText!.trim()}',
+          'Probe ${profile.name} (vf=${profile.vfArg}) failed for $videoPath: ${res.stderrText!.trim()}',
         );
       }
     }
@@ -563,14 +914,18 @@ class ThumbnailExtractor {
     required String videoPath,
     required List<double> timestamps,
     required _DecodeProfile profile,
-    required bool accurateSeek,
+    required SeekStrategyPreference seekStrategy,
+    required PipeFormatPreference pipeFormat,
+    required int workerConcurrency,
     int startIndex = 0,
     _DecodeProfile? fallbackCpuProfile,
     CancellationToken? token,
   }) async {
     final count = timestamps.length;
     final results = List<ExtractedFrame?>.filled(count, null);
-    final concurrency = CpuAffinity.recommendedConcurrency(count);
+    final concurrency = workerConcurrency > 0
+        ? math.min(count, workerConcurrency)
+        : CpuAffinity.recommendedConcurrency(count);
     int nextIndex = 0;
 
     Future<void> worker() async {
@@ -585,7 +940,8 @@ class ThumbnailExtractor {
           videoPath: videoPath,
           timestampSec: ts,
           profile: profile,
-          accurateSeek: accurateSeek,
+          seekStrategy: seekStrategy,
+          pipeFormat: pipeFormat,
           token: token,
         );
 
@@ -598,14 +954,15 @@ class ThumbnailExtractor {
             videoPath: videoPath,
             timestampSec: ts,
             profile: fallbackCpuProfile,
-            accurateSeek: accurateSeek,
+            seekStrategy: seekStrategy,
+            pipeFormat: pipeFormat,
             token: token,
           );
         }
 
         if (token?.isCancelled ?? false) return;
         if (res.bytes != null && res.bytes!.isNotEmpty) {
-          final img = await _decodeBmpToUiImage(res.bytes!, token);
+          final img = await _decodeBytesToUiImage(res.bytes!, token);
           if (img != null) {
             results[localIdx] = ExtractedFrame(
               index: startIndex + localIdx,
@@ -629,7 +986,7 @@ class ThumbnailExtractor {
     return results.whereType<ExtractedFrame>().toList();
   }
 
-  static Future<ui.Image?> _decodeBmpToUiImage(
+  static Future<ui.Image?> _decodeBytesToUiImage(
     Uint8List bytes,
     CancellationToken? token,
   ) async {
@@ -648,20 +1005,48 @@ class ThumbnailExtractor {
     required String videoPath,
     required double timestampSec,
     required _DecodeProfile profile,
-    required bool accurateSeek,
+    required SeekStrategyPreference seekStrategy,
+    required PipeFormatPreference pipeFormat,
     bool captureStderr = false,
     CancellationToken? token,
   }) async {
+    final tsStr = timestampSec.toStringAsFixed(3);
+    final pipeArgs = switch (pipeFormat) {
+      PipeFormatPreference.bmp => ['-f', 'image2pipe', '-vcodec', 'bmp', '-'],
+      PipeFormatPreference.png => ['-f', 'image2pipe', '-vcodec', 'png', '-'],
+      PipeFormatPreference.mjpeg => [
+          '-f',
+          'image2pipe',
+          '-vcodec',
+          'mjpeg',
+          '-q:v',
+          '2',
+          '-',
+        ],
+    };
+
     final args = <String>[
       '-hide_banner',
       '-loglevel',
       'error',
       ...profile.inputArgs,
-      if (!accurateSeek) '-noaccurate_seek',
-      '-ss',
-      timestampSec.toStringAsFixed(3),
-      '-i',
-      videoPath,
+      if (seekStrategy == SeekStrategyPreference.noAccurateSeek) ...[
+        '-noaccurate_seek',
+        '-ss',
+        tsStr,
+        '-i',
+        videoPath,
+      ] else if (seekStrategy == SeekStrategyPreference.fastInputSeek) ...[
+        '-ss',
+        tsStr,
+        '-i',
+        videoPath,
+      ] else ...[
+        '-i',
+        videoPath,
+        '-ss',
+        tsStr,
+      ],
       '-frames:v',
       '1',
       '-an',
@@ -669,11 +1054,7 @@ class ThumbnailExtractor {
       '-dn',
       '-vf',
       profile.vfArg,
-      '-f',
-      'image2pipe',
-      '-vcodec',
-      'bmp',
-      '-',
+      ...pipeArgs,
     ];
 
     final process = await Process.start(ffmpegPath, args);

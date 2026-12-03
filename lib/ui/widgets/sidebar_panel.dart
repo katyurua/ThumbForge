@@ -331,6 +331,154 @@ class _SidebarPanelState extends State<SidebarPanel> {
                 },
               ),
             ],
+            const SizedBox(height: 10),
+            DropdownButtonFormField<DecodeModePreference>(
+              initialValue: cfg.selectedDecodeMode,
+              isExpanded: true,
+              decoration: const InputDecoration(
+                isDense: true,
+                border: OutlineInputBorder(),
+                labelText: '解码方式 (支持手动指定测试)',
+              ),
+              items: DecodeModePreference.values
+                  .map(
+                    (m) => DropdownMenuItem<DecodeModePreference>(
+                      value: m,
+                      child: Text(
+                        m.label,
+                        style: const TextStyle(fontSize: 12),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  )
+                  .toList(),
+              onChanged: (v) {
+                if (v != null) {
+                  ctrl.updateConfig(cfg.copyWith(selectedDecodeMode: v));
+                }
+              },
+            ),
+            const SizedBox(height: 10),
+            DropdownButtonFormField<ScaleBackendPreference>(
+              initialValue: cfg.scaleBackend,
+              isExpanded: true,
+              decoration: const InputDecoration(
+                isDense: true,
+                border: OutlineInputBorder(),
+                labelText: '缩放方式 (GPU / CPU 缩放)',
+              ),
+              items: ScaleBackendPreference.values
+                  .map(
+                    (m) => DropdownMenuItem<ScaleBackendPreference>(
+                      value: m,
+                      child: Text(
+                        m.label,
+                        style: const TextStyle(fontSize: 12),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  )
+                  .toList(),
+              onChanged: (v) {
+                if (v != null) {
+                  ctrl.updateConfig(cfg.copyWith(scaleBackend: v));
+                }
+              },
+            ),
+            const SizedBox(height: 10),
+            DropdownButtonFormField<SeekStrategyPreference>(
+              initialValue: cfg.seekStrategy,
+              isExpanded: true,
+              decoration: const InputDecoration(
+                isDense: true,
+                border: OutlineInputBorder(),
+                labelText: '定位策略 (Seek 方式)',
+              ),
+              items: SeekStrategyPreference.values
+                  .map(
+                    (m) => DropdownMenuItem<SeekStrategyPreference>(
+                      value: m,
+                      child: Text(
+                        m.label,
+                        style: const TextStyle(fontSize: 12),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  )
+                  .toList(),
+              onChanged: (v) {
+                if (v != null) {
+                  ctrl.updateConfig(cfg.copyWith(seekStrategy: v));
+                }
+              },
+            ),
+            const SizedBox(height: 10),
+            DropdownButtonFormField<HwDownloadFormatPreference>(
+              initialValue: cfg.hwDownloadFormat,
+              isExpanded: true,
+              decoration: const InputDecoration(
+                isDense: true,
+                border: OutlineInputBorder(),
+                labelText: 'GPU 帧回传像素格式 (hwdownload)',
+              ),
+              items: HwDownloadFormatPreference.values
+                  .map(
+                    (m) => DropdownMenuItem<HwDownloadFormatPreference>(
+                      value: m,
+                      child: Text(
+                        m.label,
+                        style: const TextStyle(fontSize: 12),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  )
+                  .toList(),
+              onChanged: (v) {
+                if (v != null) {
+                  ctrl.updateConfig(cfg.copyWith(hwDownloadFormat: v));
+                }
+              },
+            ),
+            const SizedBox(height: 10),
+            DropdownButtonFormField<PipeFormatPreference>(
+              initialValue: cfg.pipeFormat,
+              isExpanded: true,
+              decoration: const InputDecoration(
+                isDense: true,
+                border: OutlineInputBorder(),
+                labelText: '内存管道格式 (image2pipe)',
+              ),
+              items: PipeFormatPreference.values
+                  .map(
+                    (m) => DropdownMenuItem<PipeFormatPreference>(
+                      value: m,
+                      child: Text(
+                        m.label,
+                        style: const TextStyle(fontSize: 12),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  )
+                  .toList(),
+              onChanged: (v) {
+                if (v != null) {
+                  ctrl.updateConfig(cfg.copyWith(pipeFormat: v));
+                }
+              },
+            ),
+            const SizedBox(height: 8),
+            _sliderRow(
+              label: cfg.workerConcurrency == 0
+                  ? '并发 FFmpeg 进程数: 自动 (避开 CPU 0)'
+                  : '并发 FFmpeg 进程数: ${cfg.workerConcurrency}',
+              value: cfg.workerConcurrency.toDouble(),
+              min: 0,
+              max: 16,
+              divisions: 16,
+              onChanged: (v) => ctrl.updateConfig(
+                cfg.copyWith(workerConcurrency: v.round()),
+              ),
+            ),
             const SizedBox(height: 6),
           ],
 

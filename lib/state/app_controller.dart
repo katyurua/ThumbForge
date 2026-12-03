@@ -61,7 +61,7 @@ class AppController extends ChangeNotifier {
       videos.isEmpty ? null : videos[currentIndex.clamp(0, videos.length - 1)];
 
   String get currentExtractionSignature =>
-      '${config.columns}x${config.rows}_w${config.effectiveTileWidth}_acc${config.accurateMode}_int${config.intervalSeconds}_gpu${config.selectedGpuId}';
+      '${config.columns}x${config.rows}_w${config.effectiveTileWidth}_acc${config.accurateMode}_int${config.intervalSeconds}_gpu${config.selectedGpuId}_dm${config.selectedDecodeMode.name}_sc${config.scaleBackend.name}_sk${config.seekStrategy.name}_pp${config.pipeFormat.name}_dl${config.hwDownloadFormat.name}_wc${config.workerConcurrency}';
 
   Future<void> init() async {
     config = await PortableStorage.loadConfig();
@@ -285,6 +285,12 @@ class AppController extends ChangeNotifier {
         intervalSeconds: config.intervalSeconds,
         detectedGpus: detectedGpus,
         selectedGpuId: config.selectedGpuId,
+        selectedDecodeMode: config.selectedDecodeMode,
+        scaleBackend: config.scaleBackend,
+        seekStrategy: config.seekStrategy,
+        pipeFormat: config.pipeFormat,
+        hwDownloadFormat: config.hwDownloadFormat,
+        workerConcurrency: config.workerConcurrency,
         token: token,
       );
       if (token.isCancelled) {
@@ -368,6 +374,12 @@ class AppController extends ChangeNotifier {
           intervalSeconds: interval,
           detectedGpus: detectedGpus,
           selectedGpuId: config.selectedGpuId,
+          selectedDecodeMode: config.selectedDecodeMode,
+          scaleBackend: config.scaleBackend,
+          seekStrategy: config.seekStrategy,
+          pipeFormat: config.pipeFormat,
+          hwDownloadFormat: config.hwDownloadFormat,
+          workerConcurrency: config.workerConcurrency,
           token: token,
         );
         if (token.isCancelled) {
@@ -506,6 +518,12 @@ class AppController extends ChangeNotifier {
         intervalSeconds: config.intervalSeconds,
         detectedGpus: detectedGpus,
         selectedGpuId: config.selectedGpuId,
+        selectedDecodeMode: config.selectedDecodeMode,
+        scaleBackend: config.scaleBackend,
+        seekStrategy: config.seekStrategy,
+        pipeFormat: config.pipeFormat,
+        hwDownloadFormat: config.hwDownloadFormat,
+        workerConcurrency: config.workerConcurrency,
       );
       item.disposeFrames();
       item.frames = res.frames;
