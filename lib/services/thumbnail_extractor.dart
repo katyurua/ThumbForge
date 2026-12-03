@@ -517,24 +517,13 @@ class ThumbnailExtractor {
           defaultGpuCuda: false,
         );
         return [
-          if (qsvCodec != null)
-            _DecodeProfile(
-              backend: DecoderBackend.gpuDecode,
-              name: '$qsvCodec+scale_qsv#$idxStr',
-              inputArgs: [
-                '-init_hw_device',
-                'd3d11va=d3d:$idxStr',
-                '-init_hw_device',
-                'qsv=hw@d3d',
-                '-hwaccel',
-                'qsv',
-                '-hwaccel_output_format',
-                'qsv',
-                '-c:v',
-                qsvCodec,
-              ],
-              vfArg: qsvVf,
-            ),
+          // D3D11VA has minimal per-process init overhead and benchmarked fastest on Intel Arc
+          _DecodeProfile(
+            backend: DecoderBackend.gpuAccel,
+            name: 'd3d11va#$idxStr',
+            inputArgs: ['-hwaccel', 'd3d11va', '-hwaccel_device', idxStr],
+            vfArg: cpuVf,
+          ),
           if (qsvCodec != null)
             _DecodeProfile(
               backend: DecoderBackend.gpuDecode,
@@ -557,16 +546,28 @@ class ThumbnailExtractor {
             inputArgs: ['-hwaccel', 'qsv'],
             vfArg: cpuVf,
           ),
+          if (qsvCodec != null)
+            _DecodeProfile(
+              backend: DecoderBackend.gpuDecode,
+              name: '$qsvCodec+scale_qsv#$idxStr',
+              inputArgs: [
+                '-init_hw_device',
+                'd3d11va=d3d:$idxStr',
+                '-init_hw_device',
+                'qsv=hw@d3d',
+                '-hwaccel',
+                'qsv',
+                '-hwaccel_output_format',
+                'qsv',
+                '-c:v',
+                qsvCodec,
+              ],
+              vfArg: qsvVf,
+            ),
           _DecodeProfile(
             backend: DecoderBackend.gpuAccel,
-            name: 'd3d11va#$idxStr',
-            inputArgs: ['-hwaccel', 'd3d11va', '-hwaccel_device', idxStr],
-            vfArg: cpuVf,
-          ),
-          _DecodeProfile(
-            backend: DecoderBackend.gpuDecode,
-            name: 'vulkan',
-            inputArgs: ['-hwaccel', 'vulkan'],
+            name: 'd3d12va#$idxStr',
+            inputArgs: ['-hwaccel', 'd3d12va', '-hwaccel_device', idxStr],
             vfArg: cpuVf,
           ),
         ];
@@ -575,21 +576,15 @@ class ThumbnailExtractor {
       case GpuVendor.other:
         return [
           _DecodeProfile(
-            backend: DecoderBackend.gpuDecode,
-            name: 'd3d12va#$idxStr',
-            inputArgs: ['-hwaccel', 'd3d12va', '-hwaccel_device', idxStr],
-            vfArg: cpuVf,
-          ),
-          _DecodeProfile(
-            backend: DecoderBackend.gpuDecode,
+            backend: DecoderBackend.gpuAccel,
             name: 'd3d11va#$idxStr',
             inputArgs: ['-hwaccel', 'd3d11va', '-hwaccel_device', idxStr],
             vfArg: cpuVf,
           ),
           _DecodeProfile(
-            backend: DecoderBackend.gpuDecode,
-            name: 'vulkan',
-            inputArgs: ['-hwaccel', 'vulkan'],
+            backend: DecoderBackend.gpuAccel,
+            name: 'd3d12va#$idxStr',
+            inputArgs: ['-hwaccel', 'd3d12va', '-hwaccel_device', idxStr],
             vfArg: cpuVf,
           ),
           _DecodeProfile(
