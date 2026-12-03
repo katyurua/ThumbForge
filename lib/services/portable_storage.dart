@@ -14,7 +14,6 @@ class PortableStorage {
     if (_cachedAppDir != null) return _cachedAppDir!;
     final exe = Platform.resolvedExecutable;
     final exeName = p.basename(exe).toLowerCase();
-    // When running via `flutter test` or `dart`, fallback to current dir.
     if (exeName == 'dart.exe' ||
         exeName == 'dart' ||
         exeName == 'flutter_tester.exe' ||
@@ -31,6 +30,8 @@ class PortableStorage {
   static String get defaultOutputDir => p.join(appDir, 'output');
 
   static String get localFfmpegDir => p.join(appDir, 'ffmpeg');
+
+  static String get logsDir => p.join(appDir, 'logs');
 
   static Future<ThumbnailConfig> loadConfig() async {
     try {

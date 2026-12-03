@@ -11,8 +11,9 @@ import '../models/video_item.dart';
 class ContactSheetComposer {
   ContactSheetComposer._();
 
-  /// Renders the full contact sheet using Skia/DirectWrite hardware-accelerated
-  /// Canvas so both preview and export share identical crisp CJK/Unicode layout.
+  /// Renders the full contact sheet using Skia/DirectWrite Canvas.
+  /// Honors [GridLayoutMetrics] so custom output width & remainder border
+  /// balancing are exact to the pixel.
   static Future<ui.Image> composeToUiImage({
     required VideoItem item,
     required ThumbnailConfig config,
@@ -21,9 +22,9 @@ class ContactSheetComposer {
     final meta = item.metadata;
     final cols = config.columns;
     final rows = config.rows;
-    final tileW = config.tileWidth.toDouble();
+    final metrics = config.computeLayoutMetrics();
 
-    // Determine tile height from first frame aspect ratio (fallback 16:9)
+    final tileW = metrics.tileWidth.toDouble();
     double aspect = 16 / 9;
     if (frames.isNotEmpty) {
       final first = frames.first.image;
@@ -35,13 +36,15 @@ class ContactSheetComposer {
     }
     final tileH = (tileW / aspect).roundToDouble();
 
-    final pad = config.padding.toDouble();
-    final gap = config.spacing.toDouble();
+    final leftPad = metrics.leftPadding.toDouble();
+    final rightPad = metrics.rightPadding.toDouble();
+    final tbPad = metrics.topBottomPadding.toDouble();
+    final gap = metrics.spacing.toDouble();
     final headerHeight = config.showHeader ? _computeHeaderHeight(tileW) : 0.0;
 
-    final totalW = (pad * 2 + cols * tileW + (cols - 1) * gap).ceil();
+    final totalW = metrics.totalWidth;
     final totalH =
-        (pad * 2 + headerHeight + rows * tileH + (rows - 1) * gap).ceil();
+        (tbPad * 2 + headerHeight + rows * tileH + (rows - 1) * gap).ceil();
 
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(
@@ -67,23 +70,23 @@ class ContactSheetComposer {
         canvas: canvas,
         item: item,
         config: config,
-        pad: pad,
-        contentWidth: totalW - pad * 2,
-        headerHeight: headerHeight,
+        leftPad: leftPad,
+        topPad: tbPad,
+        contentWidth: totalW - leftPad - rightPad,
         primaryText: primaryText,
         secondaryText: secondaryText,
       );
     }
 
     // 3. Tiles
-    final gridTop = pad + headerHeight;
-    final radius = config.cornerRadius.toDouble();
+    final gridTop = tbPad + headerHeight;
+    final radius = config.effectiveCornerRadius.toDouble();
     final imagePaint = Paint()..filterQuality = FilterQuality.medium;
 
     for (int r = 0; r < rows; r++) {
       for (int c = 0; c < cols; c++) {
         final idx = r * cols + c;
-        final x = pad + c * (tileW + gap);
+        final x = leftPad + c * (tileW + gap);
         final y = gridTop + r * (tileH + gap);
         final rect = Rect.fromLTWH(x, y, tileW, tileH);
 
@@ -137,7 +140,7 @@ class ContactSheetComposer {
   }
 
   static double _computeHeaderHeight(double tileWidth) {
-    final scale = (tileWidth / 480).clamp(0.75, 1.8);
+    final scale = (tileWidth / 480).clamp(0.7, 1.8);
     return 72.0 * scale;
   }
 
@@ -145,13 +148,14 @@ class ContactSheetComposer {
     required Canvas canvas,
     required VideoItem item,
     required ThumbnailConfig config,
-    required double pad,
+    required double leftPad,
+    required double topPad,
     required double contentWidth,
-    required double headerHeight,
     required Color primaryText,
     required Color secondaryText,
   }) {
-    final scale = (config.tileWidth / 480).clamp(0.75, 1.8);
+    final tileW = config.effectiveTileWidth.toDouble();
+    final scale = (tileW / 480).clamp(0.7, 1.8);
     final titleSize = 20.0 * scale;
     final metaSize = 13.0 * scale;
 
@@ -168,13 +172,16 @@ class ContactSheetComposer {
 
     final titlePara = titleBuilder.build()
       ..layout(ui.ParagraphConstraints(width: contentWidth));
-    canvas.drawParagraph(titlePara, Offset(pad, pad));
+    canvas.drawParagraph(titlePara, Offset(leftPad, topPad));
     titlePara.dispose();
 
     final meta = item.metadata;
+    final modeTag = config.accurateMode
+        ? '精确模式 (${config.intervalSeconds.toStringAsFixed(config.intervalSeconds % 1 == 0 ? 0 : 1)}s)'
+        : '关键帧模式';
     final infoLine = meta != null
-        ? '时长 ${meta.formattedDuration}   •   分辨率 ${meta.resolutionText}   •   编码 ${meta.codec}   •   大小 ${meta.formattedFileSize}   •   网格 ${config.columns}×${config.rows}'
-        : '网格 ${config.columns}×${config.rows}';
+        ? '时长 ${meta.formattedDuration}   •   分辨率 ${meta.resolutionText}   •   编码 ${meta.codec}   •   大小 ${meta.formattedFileSize}   •   ${config.columns}×${config.rows} $modeTag'
+        : '${config.columns}×${config.rows} $modeTag';
 
     final metaBuilder = ui.ParagraphBuilder(
       ui.ParagraphStyle(
@@ -190,7 +197,7 @@ class ContactSheetComposer {
       ..layout(ui.ParagraphConstraints(width: contentWidth));
     canvas.drawParagraph(
       metaPara,
-      Offset(pad, pad + titleSize * 1.45),
+      Offset(leftPad, topPad + titleSize * 1.45),
     );
     metaPara.dispose();
   }
@@ -244,8 +251,6 @@ class ContactSheetComposer {
     para.dispose();
   }
 
-  /// Encodes [image] in a background Isolate using `package:image`
-  /// (PNG / JPG / WebP via pure-Dart LibWebP encoder / BMP / TIFF) and saves to [outputPath].
   static Future<void> encodeAndSave({
     required ui.Image image,
     required ThumbnailConfig config,

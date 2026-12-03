@@ -1,5 +1,15 @@
 import 'dart:ui' as ui;
 
+enum DecoderBackend {
+  keyframeFast('关键帧直出'),
+  gpuDecode('GPU 解码'),
+  gpuAccel('GPU 加速'),
+  cpuDecode('CPU 解码');
+
+  const DecoderBackend(this.label);
+  final String label;
+}
+
 class VideoMetadata {
   const VideoMetadata({
     required this.durationSec,
@@ -55,30 +65,29 @@ class VideoItem {
     required this.name,
     this.metadata,
     this.frames = const [],
-    this.extractedCount = 0,
-    this.extractedTileWidth = 0,
+    this.extractedSignature = '',
     this.isLoading = false,
     this.error,
     this.extractionMs,
+    this.decoderBackend,
   });
 
   final String path;
   final String name;
   VideoMetadata? metadata;
   List<ExtractedFrame> frames;
-  int extractedCount;
-  int extractedTileWidth;
+  String extractedSignature;
   bool isLoading;
   String? error;
   int? extractionMs;
+  DecoderBackend? decoderBackend;
 
   void disposeFrames() {
     for (final f in frames) {
       f.dispose();
     }
     frames = const [];
-    extractedCount = 0;
-    extractedTileWidth = 0;
+    extractedSignature = '';
   }
 }
 

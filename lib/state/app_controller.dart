@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import '../models/thumbnail_config.dart';
 import '../models/video_item.dart';
+import '../services/app_logger.dart';
 import '../services/contact_sheet_composer.dart';
 import '../services/ffmpeg_locator.dart';
 import '../services/portable_storage.dart';
@@ -40,20 +41,29 @@ class AppController extends ChangeNotifier {
   ui.Image? previewImage;
   bool isRenderingPreview = false;
 
+  bool isPreGenerating = false;
+  int preGenDone = 0;
+  int preGenTotal = 0;
+
   bool isExporting = false;
   int exportDone = 0;
   int exportTotal = 0;
   String? statusMessage;
 
   CancellationToken? _activeExtractToken;
+  CancellationToken? _preGenToken;
   Timer? _extractDebounce;
   int _previewGenerationId = 0;
 
   VideoItem? get currentVideo =>
       videos.isEmpty ? null : videos[currentIndex.clamp(0, videos.length - 1)];
 
+  String get currentExtractionSignature =>
+      '${config.columns}x${config.rows}_w${config.effectiveTileWidth}_acc${config.accurateMode}_int${config.intervalSeconds}';
+
   Future<void> init() async {
     config = await PortableStorage.loadConfig();
+    AppLogger.info('Loaded config: ${config.toJson()}');
     await refreshFfmpeg();
   }
 
@@ -62,9 +72,15 @@ class AppController extends ChangeNotifier {
     notifyListeners();
     ffmpegInfo = await FfmpegLocator.detect();
     isCheckingFfmpeg = false;
+    AppLogger.info(
+      'FFmpeg status=${ffmpegInfo.source.name}, path=${ffmpegInfo.ffmpegPath}, version=${ffmpegInfo.version}',
+    );
     notifyListeners();
     if (ffmpegInfo.isReady && currentVideo != null) {
       unawaited(_ensureCurrentPreview(forceExtract: false));
+      if (config.autoGenerateAllPreviews && videos.length > 1) {
+        unawaited(_startPreGeneratingAll());
+      }
     }
   }
 
@@ -111,10 +127,17 @@ class AppController extends ChangeNotifier {
       currentIndex = 0;
     }
     statusMessage = '已添加 $added 个视频';
+    AppLogger.info('Added $added videos (total=${videos.length})');
     notifyListeners();
 
     if (wasEmpty || currentVideo != null) {
       await _ensureCurrentPreview(forceExtract: false);
+    }
+
+    if (config.autoGenerateAllPreviews &&
+        videos.length > 1 &&
+        ffmpegInfo.isReady) {
+      unawaited(_startPreGeneratingAll());
     }
   }
 
@@ -148,6 +171,8 @@ class AppController extends ChangeNotifier {
     final removed = videos.removeAt(index);
     removed.disposeFrames();
     if (videos.isEmpty) {
+      _preGenToken?.cancel();
+      isPreGenerating = false;
       currentIndex = 0;
       _replacePreviewImage(null);
     } else if (currentIndex >= videos.length) {
@@ -161,6 +186,8 @@ class AppController extends ChangeNotifier {
 
   void clearVideos() {
     _activeExtractToken?.cancel();
+    _preGenToken?.cancel();
+    isPreGenerating = false;
     for (final v in videos) {
       v.disposeFrames();
     }
@@ -172,25 +199,46 @@ class AppController extends ChangeNotifier {
   }
 
   void updateConfig(ThumbnailConfig next, {bool debounceExtract = true}) {
-    final needReExtract = next.totalFrames != config.totalFrames ||
-        next.tileWidth != config.tileWidth;
+    final prevSig = currentExtractionSignature;
+    final wasAutoPreGen = config.autoGenerateAllPreviews;
     config = next;
+    final nextSig = currentExtractionSignature;
+    final needReExtract = prevSig != nextSig;
+
     unawaited(PortableStorage.saveConfig(config));
     notifyListeners();
+
+    if (needReExtract) {
+      _preGenToken?.cancel();
+      isPreGenerating = false;
+    }
+
+    if (!wasAutoPreGen &&
+        config.autoGenerateAllPreviews &&
+        videos.length > 1 &&
+        ffmpegInfo.isReady) {
+      unawaited(_startPreGeneratingAll());
+    } else if (!config.autoGenerateAllPreviews && isPreGenerating) {
+      _preGenToken?.cancel();
+      isPreGenerating = false;
+      notifyListeners();
+    }
 
     if (currentVideo == null) return;
 
     if (needReExtract) {
       if (debounceExtract) {
         _extractDebounce?.cancel();
-        _extractDebounce = Timer(const Duration(milliseconds: 180), () {
+        _extractDebounce = Timer(const Duration(milliseconds: 220), () {
           unawaited(_ensureCurrentPreview(forceExtract: true));
+          if (config.autoGenerateAllPreviews && videos.length > 1) {
+            unawaited(_startPreGeneratingAll());
+          }
         });
       } else {
         unawaited(_ensureCurrentPreview(forceExtract: true));
       }
     } else {
-      // Instant re-composite from cached frames (<15ms)!
       unawaited(_recomposePreviewOnly());
     }
   }
@@ -199,10 +247,9 @@ class AppController extends ChangeNotifier {
     final item = currentVideo;
     if (item == null || !ffmpegInfo.isReady) return;
 
-    final needExtract = forceExtract ||
-        item.frames.isEmpty ||
-        item.extractedCount != config.totalFrames ||
-        item.extractedTileWidth != config.tileWidth;
+    final sig = currentExtractionSignature;
+    final needExtract =
+        forceExtract || item.frames.isEmpty || item.extractedSignature != sig;
 
     if (!needExtract) {
       await _recomposePreviewOnly();
@@ -225,34 +272,119 @@ class AppController extends ChangeNotifier {
       );
       if (token.isCancelled) return;
 
-      final newFrames = await ThumbnailExtractor.extractKeyframes(
+      final res = await ThumbnailExtractor.extractFrames(
         ffmpegPath: ffmpegInfo.ffmpegPath!,
         videoPath: item.path,
         metadata: item.metadata!,
-        count: config.totalFrames,
-        tileWidth: config.tileWidth,
+        maxGridSlots: config.totalFrames,
+        tileWidth: config.effectiveTileWidth,
+        accurateMode: config.accurateMode,
+        intervalSeconds: config.intervalSeconds,
         token: token,
       );
       if (token.isCancelled) {
-        for (final f in newFrames) {
+        for (final f in res.frames) {
           f.dispose();
         }
         return;
       }
 
       item.disposeFrames();
-      item.frames = newFrames;
-      item.extractedCount = config.totalFrames;
-      item.extractedTileWidth = config.tileWidth;
+      item.frames = res.frames;
+      item.extractedSignature = sig;
+      item.decoderBackend = res.backend;
       item.extractionMs = sw.elapsedMilliseconds;
       item.isLoading = false;
+      AppLogger.info(
+        'Extracted ${res.frames.length} frames for ${item.name} in ${item.extractionMs}ms (${res.backend.label})',
+      );
       notifyListeners();
 
       await _recomposePreviewOnly();
-    } catch (e) {
+    } catch (e, st) {
       if (token.isCancelled) return;
       item.isLoading = false;
       item.error = e.toString();
+      AppLogger.error('Preview extraction failed for ${item.name}', e, st);
+      notifyListeners();
+    }
+  }
+
+  Future<void> _startPreGeneratingAll() async {
+    if (!ffmpegInfo.isReady || videos.length <= 1) return;
+
+    _preGenToken?.cancel();
+    final token = CancellationToken();
+    _preGenToken = token;
+
+    final sig = currentExtractionSignature;
+    final tileW = config.effectiveTileWidth;
+    final maxSlots = config.totalFrames;
+    final accurate = config.accurateMode;
+    final interval = config.intervalSeconds;
+
+    isPreGenerating = true;
+    preGenDone = 0;
+    preGenTotal = videos.length;
+    notifyListeners();
+
+    for (int i = 0; i < videos.length; i++) {
+      if (token.isCancelled) break;
+      final item = videos[i];
+
+      if (item.frames.isNotEmpty && item.extractedSignature == sig) {
+        preGenDone++;
+        notifyListeners();
+        continue;
+      }
+
+      if (i == currentIndex && item.isLoading) {
+        preGenDone++;
+        notifyListeners();
+        continue;
+      }
+
+      try {
+        item.metadata ??= await ThumbnailExtractor.probeVideo(
+          ffmpegInfo.ffprobePath!,
+          item.path,
+        );
+        if (token.isCancelled) break;
+
+        final sw = Stopwatch()..start();
+        final res = await ThumbnailExtractor.extractFrames(
+          ffmpegPath: ffmpegInfo.ffmpegPath!,
+          videoPath: item.path,
+          metadata: item.metadata!,
+          maxGridSlots: maxSlots,
+          tileWidth: tileW,
+          accurateMode: accurate,
+          intervalSeconds: interval,
+          token: token,
+        );
+        if (token.isCancelled) {
+          for (final f in res.frames) {
+            f.dispose();
+          }
+          break;
+        }
+        item.disposeFrames();
+        item.frames = res.frames;
+        item.extractedSignature = sig;
+        item.decoderBackend = res.backend;
+        item.extractionMs = sw.elapsedMilliseconds;
+        if (i == currentIndex) {
+          unawaited(_recomposePreviewOnly());
+        }
+      } catch (e, st) {
+        AppLogger.error('Pre-generation failed for ${item.name}', e, st);
+      }
+      preGenDone++;
+      notifyListeners();
+    }
+
+    if (!token.isCancelled) {
+      isPreGenerating = false;
       notifyListeners();
     }
   }
@@ -304,9 +436,11 @@ class AppController extends ChangeNotifier {
       final outPath = await _exportSingleVideo(item);
       exportDone = 1;
       statusMessage = '导出成功 (${sw.elapsedMilliseconds} ms): $outPath';
+      AppLogger.info('Exported single: $outPath in ${sw.elapsedMilliseconds}ms');
       return outPath;
-    } catch (e) {
+    } catch (e, st) {
       statusMessage = '导出失败: $e';
+      AppLogger.error('Export failed for ${item.name}', e, st);
       return null;
     } finally {
       isExporting = false;
@@ -335,8 +469,10 @@ class AppController extends ChangeNotifier {
       }
       statusMessage =
           '批量导出完成：$success/${videos.length} 个文件，总耗时 ${(sw.elapsedMilliseconds / 1000).toStringAsFixed(2)}s';
-    } catch (e) {
+      AppLogger.info('Batch export complete: $success/${videos.length} in ${sw.elapsedMilliseconds}ms');
+    } catch (e, st) {
       statusMessage = '批量导出中断 ($success/${videos.length}): $e';
+      AppLogger.error('Batch export failed', e, st);
     } finally {
       isExporting = false;
       notifyListeners();
@@ -349,22 +485,21 @@ class AppController extends ChangeNotifier {
       item.path,
     );
 
-    final needExtract = item.frames.isEmpty ||
-        item.extractedCount != config.totalFrames ||
-        item.extractedTileWidth != config.tileWidth;
-
-    if (needExtract) {
-      final frames = await ThumbnailExtractor.extractKeyframes(
+    final sig = currentExtractionSignature;
+    if (item.frames.isEmpty || item.extractedSignature != sig) {
+      final res = await ThumbnailExtractor.extractFrames(
         ffmpegPath: ffmpegInfo.ffmpegPath!,
         videoPath: item.path,
         metadata: item.metadata!,
-        count: config.totalFrames,
-        tileWidth: config.tileWidth,
+        maxGridSlots: config.totalFrames,
+        tileWidth: config.effectiveTileWidth,
+        accurateMode: config.accurateMode,
+        intervalSeconds: config.intervalSeconds,
       );
       item.disposeFrames();
-      item.frames = frames;
-      item.extractedCount = config.totalFrames;
-      item.extractedTileWidth = config.tileWidth;
+      item.frames = res.frames;
+      item.extractedSignature = sig;
+      item.decoderBackend = res.backend;
     }
 
     final ui.Image sheet = await ContactSheetComposer.composeToUiImage(
@@ -393,6 +528,7 @@ class AppController extends ChangeNotifier {
   void dispose() {
     _extractDebounce?.cancel();
     _activeExtractToken?.cancel();
+    _preGenToken?.cancel();
     _replacePreviewImage(null);
     for (final v in videos) {
       v.disposeFrames();

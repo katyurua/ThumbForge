@@ -5,6 +5,8 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 import '../models/video_item.dart';
+import 'app_logger.dart';
+import 'cpu_affinity.dart';
 
 class CancellationToken {
   bool _cancelled = false;
@@ -35,6 +37,16 @@ class CancellationToken {
   }
 }
 
+class ExtractionResult {
+  const ExtractionResult({
+    required this.frames,
+    required this.backend,
+  });
+
+  final List<ExtractedFrame> frames;
+  final DecoderBackend backend;
+}
+
 class ThumbnailExtractor {
   ThumbnailExtractor._();
 
@@ -58,6 +70,7 @@ class ThumbnailExtractor {
     ]);
 
     if (result.exitCode != 0) {
+      AppLogger.error('ffprobe failed for $videoPath: ${result.stderr}');
       throw Exception('ffprobe 读取失败: ${result.stderr}');
     }
 
@@ -90,61 +103,231 @@ class ThumbnailExtractor {
     );
   }
 
-  /// Extracts [count] evenly distributed keyframes at maximum speed using:
-  /// 1. Parallel worker pool across CPU cores
-  /// 2. `-noaccurate_seek` + `-ss` before `-i` (instant container keyframe seek)
-  /// 3. `-vcodec bmp -f image2pipe -` (zero-compression stdout pipe, zero disk I/O)
-  static Future<List<ExtractedFrame>> extractKeyframes({
+  /// Computes timestamps for either Fast Keyframe Mode or Accurate Interval Mode.
+  static List<double> computeTimestamps({
+    required double durationSec,
+    required int maxGridSlots,
+    required bool accurateMode,
+    required double intervalSeconds,
+  }) {
+    if (!accurateMode) {
+      return List<double>.generate(maxGridSlots, (i) {
+        final raw = durationSec * (i + 0.5) / maxGridSlots;
+        return raw.clamp(0.0, math.max(0.0, durationSec - 0.08));
+      });
+    }
+
+    // Accurate mode: every [intervalSeconds], skipping anything past [maxGridSlots].
+    final safeInterval = intervalSeconds.clamp(0.5, 3600.0);
+    final timestamps = <double>[];
+    for (int i = 0; i < maxGridSlots; i++) {
+      final t = i * safeInterval;
+      if (t >= durationSec - 0.05 && i > 0) break;
+      timestamps.add(t.clamp(0.0, math.max(0.0, durationSec - 0.05)));
+    }
+    return timestamps;
+  }
+
+  static Future<ExtractionResult> extractFrames({
     required String ffmpegPath,
     required String videoPath,
     required VideoMetadata metadata,
-    required int count,
+    required int maxGridSlots,
+    required int tileWidth,
+    required bool accurateMode,
+    required double intervalSeconds,
+    CancellationToken? token,
+  }) async {
+    final timestamps = computeTimestamps(
+      durationSec: metadata.durationSec,
+      maxGridSlots: maxGridSlots,
+      accurateMode: accurateMode,
+      intervalSeconds: intervalSeconds,
+    );
+
+    if (timestamps.isEmpty) {
+      return const ExtractionResult(
+        frames: [],
+        backend: DecoderBackend.keyframeFast,
+      );
+    }
+
+    if (!accurateMode) {
+      final frames = await _extractBatch(
+        ffmpegPath: ffmpegPath,
+        videoPath: videoPath,
+        timestamps: timestamps,
+        tileWidth: tileWidth,
+        accurateSeek: false,
+        hwaccel: null,
+        token: token,
+      );
+      return ExtractionResult(
+        frames: frames,
+        backend: DecoderBackend.keyframeFast,
+      );
+    }
+
+    // Accurate mode: probe priority GPU Decode -> GPU Accel -> CPU Decode
+    final firstTs = timestamps.first;
+    final probe = await _probeAccurateDecoder(
+      ffmpegPath: ffmpegPath,
+      videoPath: videoPath,
+      timestampSec: firstTs,
+      tileWidth: tileWidth,
+      token: token,
+    );
+
+    if (token?.isCancelled ?? false) {
+      probe.firstFrameBytes = null;
+      return ExtractionResult(frames: const [], backend: probe.backend);
+    }
+
+    final results = List<ExtractedFrame?>.filled(timestamps.length, null);
+    if (probe.firstFrameBytes != null) {
+      final img0 = await _decodeBmpToUiImage(probe.firstFrameBytes!, token);
+      if (img0 != null) {
+        results[0] = ExtractedFrame(
+          index: 0,
+          timestampSec: firstTs,
+          image: img0,
+        );
+      }
+    }
+
+    if (timestamps.length > 1) {
+      final restTimestamps = timestamps.sublist(1);
+      final restFrames = await _extractBatch(
+        ffmpegPath: ffmpegPath,
+        videoPath: videoPath,
+        timestamps: restTimestamps,
+        tileWidth: tileWidth,
+        accurateSeek: true,
+        hwaccel: probe.hwaccelArg,
+        startIndex: 1,
+        token: token,
+      );
+      for (final f in restFrames) {
+        results[f.index] = f;
+      }
+    }
+
+    if (token?.isCancelled ?? false) {
+      for (final f in results) {
+        f?.dispose();
+      }
+      return ExtractionResult(frames: const [], backend: probe.backend);
+    }
+
+    return ExtractionResult(
+      frames: results.whereType<ExtractedFrame>().toList(),
+      backend: probe.backend,
+    );
+  }
+
+  static Future<_AccurateProbeResult> _probeAccurateDecoder({
+    required String ffmpegPath,
+    required String videoPath,
+    required double timestampSec,
     required int tileWidth,
     CancellationToken? token,
   }) async {
-    final duration = metadata.durationSec;
-    final timestamps = List<double>.generate(count, (i) {
-      final raw = duration * (i + 0.5) / count;
-      return raw.clamp(0.0, math.max(0.0, duration - 0.08));
-    });
+    final candidates = <(DecoderBackend, String?)>[
+      (DecoderBackend.gpuDecode, 'cuda'),
+      (DecoderBackend.gpuDecode, 'qsv'),
+      (DecoderBackend.gpuAccel, 'd3d11va'),
+      (DecoderBackend.gpuAccel, 'dxva2'),
+      (DecoderBackend.cpuDecode, null),
+    ];
 
-    final results = List<ExtractedFrame?>.filled(count, null);
-    final concurrency = math.min(
-      count,
-      math.max(2, Platform.numberOfProcessors),
+    for (final (backend, hwaccel) in candidates) {
+      if (token?.isCancelled ?? false) {
+        return _AccurateProbeResult(backend: backend, hwaccelArg: hwaccel);
+      }
+      final bytes = await _extractSingleFrameBytes(
+        ffmpegPath: ffmpegPath,
+        videoPath: videoPath,
+        timestampSec: timestampSec,
+        tileWidth: tileWidth,
+        accurateSeek: true,
+        hwaccel: hwaccel,
+        token: token,
+      );
+      if (bytes != null && bytes.isNotEmpty) {
+        AppLogger.info(
+          'Accurate mode selected ${backend.label} (hwaccel=${hwaccel ?? 'cpu'}) for $videoPath',
+        );
+        return _AccurateProbeResult(
+          backend: backend,
+          hwaccelArg: hwaccel,
+          firstFrameBytes: bytes,
+        );
+      }
+    }
+
+    return _AccurateProbeResult(
+      backend: DecoderBackend.cpuDecode,
+      hwaccelArg: null,
     );
+  }
 
+  static Future<List<ExtractedFrame>> _extractBatch({
+    required String ffmpegPath,
+    required String videoPath,
+    required List<double> timestamps,
+    required int tileWidth,
+    required bool accurateSeek,
+    required String? hwaccel,
+    int startIndex = 0,
+    CancellationToken? token,
+  }) async {
+    final count = timestamps.length;
+    final results = List<ExtractedFrame?>.filled(count, null);
+    final concurrency = CpuAffinity.recommendedConcurrency(count);
     int nextIndex = 0;
 
     Future<void> worker() async {
       while (true) {
         if (token?.isCancelled ?? false) return;
-        final idx = nextIndex++;
-        if (idx >= count) return;
+        final localIdx = nextIndex++;
+        if (localIdx >= count) return;
 
-        final ts = timestamps[idx];
-        final bytes = await _extractSingleKeyframeBytes(
+        final ts = timestamps[localIdx];
+        Uint8List? bytes = await _extractSingleFrameBytes(
           ffmpegPath: ffmpegPath,
           videoPath: videoPath,
           timestampSec: ts,
           tileWidth: tileWidth,
+          accurateSeek: accurateSeek,
+          hwaccel: hwaccel,
           token: token,
         );
 
+        // Fallback to CPU decode if hwaccel failed on this specific timestamp
+        if ((bytes == null || bytes.isEmpty) &&
+            hwaccel != null &&
+            !(token?.isCancelled ?? false)) {
+          bytes = await _extractSingleFrameBytes(
+            ffmpegPath: ffmpegPath,
+            videoPath: videoPath,
+            timestampSec: ts,
+            tileWidth: tileWidth,
+            accurateSeek: accurateSeek,
+            hwaccel: null,
+            token: token,
+          );
+        }
+
         if (token?.isCancelled ?? false) return;
         if (bytes != null && bytes.isNotEmpty) {
-          final codec = await ui.instantiateImageCodec(bytes);
-          final frameInfo = await codec.getNextFrame();
-          codec.dispose();
-          if (token?.isCancelled ?? false) {
-            frameInfo.image.dispose();
-            return;
+          final img = await _decodeBmpToUiImage(bytes, token);
+          if (img != null) {
+            results[localIdx] = ExtractedFrame(
+              index: startIndex + localIdx,
+              timestampSec: ts,
+              image: img,
+            );
           }
-          results[idx] = ExtractedFrame(
-            index: idx,
-            timestampSec: ts,
-            image: frameInfo.image,
-          );
         }
       }
     }
@@ -161,18 +344,35 @@ class ThumbnailExtractor {
     return results.whereType<ExtractedFrame>().toList();
   }
 
-  static Future<Uint8List?> _extractSingleKeyframeBytes({
+  static Future<ui.Image?> _decodeBmpToUiImage(
+    Uint8List bytes,
+    CancellationToken? token,
+  ) async {
+    final codec = await ui.instantiateImageCodec(bytes);
+    final frameInfo = await codec.getNextFrame();
+    codec.dispose();
+    if (token?.isCancelled ?? false) {
+      frameInfo.image.dispose();
+      return null;
+    }
+    return frameInfo.image;
+  }
+
+  static Future<Uint8List?> _extractSingleFrameBytes({
     required String ffmpegPath,
     required String videoPath,
     required double timestampSec,
     required int tileWidth,
+    required bool accurateSeek,
+    required String? hwaccel,
     CancellationToken? token,
   }) async {
     final args = <String>[
       '-hide_banner',
       '-loglevel',
       'error',
-      '-noaccurate_seek',
+      if (hwaccel != null) ...['-hwaccel', hwaccel],
+      if (!accurateSeek) '-noaccurate_seek',
       '-ss',
       timestampSec.toStringAsFixed(3),
       '-i',
@@ -196,7 +396,6 @@ class ThumbnailExtractor {
 
     final builder = BytesBuilder(copy: false);
     final stdoutDone = process.stdout.forEach(builder.add);
-    // Drain stderr to prevent pipe deadlock
     final stderrDone = process.stderr.drain<void>();
 
     final exitCode = await process.exitCode;
@@ -209,4 +408,16 @@ class ThumbnailExtractor {
     }
     return builder.takeBytes();
   }
+}
+
+class _AccurateProbeResult {
+  _AccurateProbeResult({
+    required this.backend,
+    required this.hwaccelArg,
+    this.firstFrameBytes,
+  });
+
+  final DecoderBackend backend;
+  final String? hwaccelArg;
+  Uint8List? firstFrameBytes;
 }
