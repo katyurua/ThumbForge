@@ -70,6 +70,7 @@ class VideoItem {
     this.error,
     this.extractionMs,
     this.decoderBackend,
+    this.decoderDetail,
   });
 
   final String path;
@@ -81,6 +82,7 @@ class VideoItem {
   String? error;
   int? extractionMs;
   DecoderBackend? decoderBackend;
+  String? decoderDetail;
 
   void disposeFrames() {
     for (final f in frames) {

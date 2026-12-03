@@ -8,6 +8,7 @@ import '../models/video_item.dart';
 import '../services/app_logger.dart';
 import '../services/contact_sheet_composer.dart';
 import '../services/ffmpeg_locator.dart';
+import '../services/gpu_detector.dart';
 import '../services/portable_storage.dart';
 import '../services/thumbnail_extractor.dart';
 
@@ -33,6 +34,7 @@ class AppController extends ChangeNotifier {
 
   FfmpegInfo ffmpegInfo = const FfmpegInfo(source: FfmpegSource.missing);
   bool isCheckingFfmpeg = true;
+  List<GpuDevice> detectedGpus = const [];
 
   ThumbnailConfig config = const ThumbnailConfig();
   final List<VideoItem> videos = [];
@@ -59,11 +61,12 @@ class AppController extends ChangeNotifier {
       videos.isEmpty ? null : videos[currentIndex.clamp(0, videos.length - 1)];
 
   String get currentExtractionSignature =>
-      '${config.columns}x${config.rows}_w${config.effectiveTileWidth}_acc${config.accurateMode}_int${config.intervalSeconds}';
+      '${config.columns}x${config.rows}_w${config.effectiveTileWidth}_acc${config.accurateMode}_int${config.intervalSeconds}_gpu${config.selectedGpuId}';
 
   Future<void> init() async {
     config = await PortableStorage.loadConfig();
     AppLogger.info('Loaded config: ${config.toJson()}');
+    detectedGpus = await GpuDetector.detect();
     await refreshFfmpeg();
   }
 
@@ -280,6 +283,8 @@ class AppController extends ChangeNotifier {
         tileWidth: config.effectiveTileWidth,
         accurateMode: config.accurateMode,
         intervalSeconds: config.intervalSeconds,
+        detectedGpus: detectedGpus,
+        selectedGpuId: config.selectedGpuId,
         token: token,
       );
       if (token.isCancelled) {
@@ -293,6 +298,7 @@ class AppController extends ChangeNotifier {
       item.frames = res.frames;
       item.extractedSignature = sig;
       item.decoderBackend = res.backend;
+      item.decoderDetail = res.decoderDetail;
       item.extractionMs = sw.elapsedMilliseconds;
       item.isLoading = false;
       AppLogger.info(
@@ -360,6 +366,8 @@ class AppController extends ChangeNotifier {
           tileWidth: tileW,
           accurateMode: accurate,
           intervalSeconds: interval,
+          detectedGpus: detectedGpus,
+          selectedGpuId: config.selectedGpuId,
           token: token,
         );
         if (token.isCancelled) {
@@ -372,6 +380,7 @@ class AppController extends ChangeNotifier {
         item.frames = res.frames;
         item.extractedSignature = sig;
         item.decoderBackend = res.backend;
+      item.decoderDetail = res.decoderDetail;
         item.extractionMs = sw.elapsedMilliseconds;
         if (i == currentIndex) {
           unawaited(_recomposePreviewOnly());
@@ -495,11 +504,14 @@ class AppController extends ChangeNotifier {
         tileWidth: config.effectiveTileWidth,
         accurateMode: config.accurateMode,
         intervalSeconds: config.intervalSeconds,
+        detectedGpus: detectedGpus,
+        selectedGpuId: config.selectedGpuId,
       );
       item.disposeFrames();
       item.frames = res.frames;
       item.extractedSignature = sig;
       item.decoderBackend = res.backend;
+      item.decoderDetail = res.decoderDetail;
     }
 
     final ui.Image sheet = await ContactSheetComposer.composeToUiImage(

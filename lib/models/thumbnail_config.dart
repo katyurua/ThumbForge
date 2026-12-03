@@ -89,6 +89,7 @@ class ThumbnailConfig {
     this.autoGenerateAllPreviews = false,
     this.accurateMode = false,
     this.intervalSeconds = 10.0,
+    this.selectedGpuId = '',
     this.outputFormat = OutputFormat.png,
     this.quality = 88,
     this.webpLossless = false,
@@ -111,6 +112,7 @@ class ThumbnailConfig {
   final bool autoGenerateAllPreviews;
   final bool accurateMode;
   final double intervalSeconds;
+  final String selectedGpuId;
   final OutputFormat outputFormat;
   final int quality;
   final bool webpLossless;
@@ -177,6 +179,7 @@ class ThumbnailConfig {
     bool? autoGenerateAllPreviews,
     bool? accurateMode,
     double? intervalSeconds,
+    String? selectedGpuId,
     OutputFormat? outputFormat,
     int? quality,
     bool? webpLossless,
@@ -200,6 +203,7 @@ class ThumbnailConfig {
           autoGenerateAllPreviews ?? this.autoGenerateAllPreviews,
       accurateMode: accurateMode ?? this.accurateMode,
       intervalSeconds: intervalSeconds ?? this.intervalSeconds,
+      selectedGpuId: selectedGpuId ?? this.selectedGpuId,
       outputFormat: outputFormat ?? this.outputFormat,
       quality: quality ?? this.quality,
       webpLossless: webpLossless ?? this.webpLossless,
@@ -224,6 +228,7 @@ class ThumbnailConfig {
         'autoGenerateAllPreviews': autoGenerateAllPreviews,
         'accurateMode': accurateMode,
         'intervalSeconds': intervalSeconds,
+        'selectedGpuId': selectedGpuId,
         'outputFormat': outputFormat.name,
         'quality': quality,
         'webpLossless': webpLossless,
@@ -252,7 +257,8 @@ class ThumbnailConfig {
       accurateMode: json['accurateMode'] as bool? ?? false,
       intervalSeconds:
           ((json['intervalSeconds'] as num?)?.toDouble() ?? 10.0)
-              .clamp(0.5, 3600.0),
+              .clamp(1.0, 3600.0),
+      selectedGpuId: json['selectedGpuId'] as String? ?? '',
       outputFormat: OutputFormat.fromString(json['outputFormat'] as String?),
       quality: (json['quality'] as int? ?? 88).clamp(10, 100),
       webpLossless: json['webpLossless'] as bool? ?? false,

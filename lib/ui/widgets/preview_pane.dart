@@ -49,7 +49,7 @@ class PreviewPane extends StatelessWidget {
                     : Text(
                         '${controller.currentIndex + 1} / ${controller.videos.length}   ${current.name}'
                         '${current.extractionMs != null ? '   •   耗时 ${current.extractionMs} ms' : ''}'
-                        '${current.decoderBackend != null ? '   •   ${current.decoderBackend!.label}' : ''}',
+                        '${current.decoderBackend != null ? '   •   ${current.decoderBackend!.label} (${current.decoderDetail ?? ''})' : ''}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
