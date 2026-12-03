@@ -105,25 +105,12 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
-  Future<void> _handleDrop(DropDetails details) async {
+  Future<void> _handleDrop(DropDoneDetails details) async {
     setState(() => _isDraggingOver = false);
-    final paths = <String>[];
-    for (final item in details.items) {
-      if (item is DropFileItem) {
-        paths.add(item.localPath ?? item.file.path);
-      } else if (item is DropDirectoryItem) {
-        final local = item.localPath;
-        if (local != null && local.isNotEmpty) {
-          paths.add(local);
-        } else {
-          await for (final child in item.directory.list()) {
-            if (child is XFile) {
-              paths.add(child.path);
-            }
-          }
-        }
-      }
-    }
+    final paths = details.files
+        .map((f) => f.path)
+        .where((p) => p.isNotEmpty)
+        .toList();
     if (paths.isNotEmpty) {
       await _ctrl.addVideoPaths(paths);
     }
@@ -175,9 +162,9 @@ class _HomePageState extends State<HomePage> {
         }
       },
       child: DropTarget(
-        onEnter: (_) => setState(() => _isDraggingOver = true),
-        onLeave: () => setState(() => _isDraggingOver = false),
-        onDrop: _handleDrop,
+        onDragEntered: (_) => setState(() => _isDraggingOver = true),
+        onDragExited: (_) => setState(() => _isDraggingOver = false),
+        onDragDone: _handleDrop,
         child: Scaffold(
           body: Stack(
             children: [
