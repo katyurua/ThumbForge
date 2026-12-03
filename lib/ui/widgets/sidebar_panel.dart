@@ -1,3 +1,5 @@
+import 'dart:io';
+import 'dart:math' as math;
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -466,19 +468,6 @@ class _SidebarPanelState extends State<SidebarPanel> {
                 }
               },
             ),
-            const SizedBox(height: 8),
-            _sliderRow(
-              label: cfg.workerConcurrency == 0
-                  ? '并发 FFmpeg 进程数: 自动 (避开 CPU 0)'
-                  : '并发 FFmpeg 进程数: ${cfg.workerConcurrency}',
-              value: cfg.workerConcurrency.toDouble(),
-              min: 0,
-              max: 16,
-              divisions: 16,
-              onChanged: (v) => ctrl.updateConfig(
-                cfg.copyWith(workerConcurrency: v.round()),
-              ),
-            ),
             const SizedBox(height: 6),
           ],
 
@@ -489,6 +478,26 @@ class _SidebarPanelState extends State<SidebarPanel> {
             value: cfg.autoGenerateAllPreviews,
             onChanged: (v) =>
                 ctrl.updateConfig(cfg.copyWith(autoGenerateAllPreviews: v)),
+          ),
+          Builder(
+            builder: (_) {
+              final maxSafeWorkers =
+                  math.max(1, Platform.numberOfProcessors - 1);
+              final clampedVal =
+                  cfg.workerConcurrency.clamp(0, maxSafeWorkers);
+              return _sliderRow(
+                label: clampedVal == 0
+                    ? '并发 FFmpeg 进程数: 自动 (上限 $maxSafeWorkers，避开 CPU 0)'
+                    : '并发 FFmpeg 进程数: $clampedVal / $maxSafeWorkers (避开 CPU 0)',
+                value: clampedVal.toDouble(),
+                min: 0,
+                max: maxSafeWorkers.toDouble(),
+                divisions: maxSafeWorkers,
+                onChanged: (v) => ctrl.updateConfig(
+                  cfg.copyWith(workerConcurrency: v.round()),
+                ),
+              );
+            },
           ),
           SwitchListTile(
             dense: true,

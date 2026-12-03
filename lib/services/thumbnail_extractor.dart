@@ -923,8 +923,9 @@ class ThumbnailExtractor {
   }) async {
     final count = timestamps.length;
     final results = List<ExtractedFrame?>.filled(count, null);
+    final maxSafeWorkers = math.max(1, Platform.numberOfProcessors - 1);
     final concurrency = workerConcurrency > 0
-        ? math.min(count, workerConcurrency)
+        ? math.min(count, math.min(workerConcurrency, maxSafeWorkers))
         : CpuAffinity.recommendedConcurrency(count);
     int nextIndex = 0;
 
