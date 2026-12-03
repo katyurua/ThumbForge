@@ -1,0 +1,23 @@
+name: thumb_forge
+description: Ultra-fast portable Windows video thumbnail contact sheet generator powered by FFmpeg and Flutter.
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: '>=3.10.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  desktop_drop: ^0.9.2
+  file_selector: ^1.1.0
+  image: ^4.13.1
+  path: ^1.9.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true
