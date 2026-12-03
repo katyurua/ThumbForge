@@ -1,0 +1,95 @@
+name: Build & Release Windows Portable
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Formal release version (e.g. 1.0.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build_windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          architecture: x64
+
+      - name: Generate Windows runner if missing
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "windows/CMakeLists.txt")) {
+            flutter create --platforms=windows --project-name=thumb_forge .
+          }
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze Dart code
+        run: flutter analyze --no-fatal-infos
+
+      - name: Set build metadata
+        id: meta
+        shell: pwsh
+        run: |
+          $ts = Get-Date -Format "yyyyMMdd-HHmmss"
+          echo "timestamp=$ts" >> $env:GITHUB_OUTPUT
+          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            $ver = "${{ inputs.version }}".Trim() -replace '^v', ''
+            echo "is_release=true" >> $env:GITHUB_OUTPUT
+            echo "tag=v$ver" >> $env:GITHUB_OUTPUT
+            echo "zip_name=ThumbForge-windows-x64-v$ver.zip" >> $env:GITHUB_OUTPUT
+            echo "build_name=$ver" >> $env:GITHUB_OUTPUT
+          } else {
+            echo "is_release=false" >> $env:GITHUB_OUTPUT
+            echo "tag=alpha-$ts" >> $env:GITHUB_OUTPUT
+            echo "zip_name=ThumbForge-windows-x64-alpha-$ts.zip" >> $env:GITHUB_OUTPUT
+            echo "build_name=0.1.0-alpha.$ts" >> $env:GITHUB_OUTPUT
+          }
+
+      - name: Build Windows Release
+        run: flutter build windows --release --build-name=${{ steps.meta.outputs.build_name }}
+
+      - name: Package Portable ZIP
+        shell: pwsh
+        run: |
+          $releaseDir = "build/windows/x64/runner/Release"
+          $stagingDir = "dist/ThumbForge"
+          New-Item -ItemType Directory -Force -Path $stagingDir | Out-Null
+          Copy-Item -Path "$releaseDir/*" -Destination $stagingDir -Recurse -Force
+          New-Item -ItemType Directory -Force -Path "$stagingDir/ffmpeg" | Out-Null
+          "Place ffmpeg.exe and ffprobe.exe here if not installed in system PATH." | Out-File -FilePath "$stagingDir/ffmpeg/README.txt" -Encoding utf8
+          Compress-Archive -Path "$stagingDir/*" -DestinationPath "${{ steps.meta.outputs.zip_name }}" -Force
+
+      - name: Publish Alpha Pre-release (Auto on Push)
+        if: steps.meta.outputs.is_release == 'false'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "Alpha ${{ steps.meta.outputs.timestamp }}"
+          prerelease: true
+          generate_release_notes: true
+          files: ${{ steps.meta.outputs.zip_name }}
+
+      - name: Publish Formal Release (Manual Dispatch)
+        if: steps.meta.outputs.is_release == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "ThumbForge ${{ steps.meta.outputs.tag }}"
+          prerelease: false
+          generate_release_notes: true
+          files: ${{ steps.meta.outputs.zip_name }}
