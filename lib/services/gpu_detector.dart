@@ -75,7 +75,7 @@ class GpuDetector {
           continue;
         }
 
-        final vendor = _detectVendor(lower);
+        final vendor = detectVendor(name, compat);
         final integrated = _looksIntegrated(vendor, lower);
 
         devices.add(
@@ -100,15 +100,25 @@ class GpuDetector {
     }
   }
 
-  static GpuVendor _detectVendor(String lower) {
-    if (lower.contains('nvidia') || lower.contains('geforce') || lower.contains('quadro') || lower.contains('rtx') || lower.contains('gtx')) {
+  static GpuVendor detectVendor(String name, String compat) {
+    final lower = '$name $compat'.toLowerCase();
+    if (lower.contains('nvidia') ||
+        lower.contains('geforce') ||
+        lower.contains('quadro') ||
+        RegExp(r'\b(rtx|gtx)\b').hasMatch(lower)) {
       return GpuVendor.nvidia;
     }
-    if (lower.contains('amd') || lower.contains('radeon') || lower.contains('advanced micro devices') || lower.contains('ati')) {
-      return GpuVendor.amd;
-    }
-    if (lower.contains('intel') || lower.contains('arc') || lower.contains('uhd') || lower.contains('iris')) {
+    if (lower.contains('intel') ||
+        RegExp(r'\barc\b').hasMatch(lower) ||
+        lower.contains('uhd graphics') ||
+        lower.contains('iris')) {
       return GpuVendor.intel;
+    }
+    if (lower.contains('amd') ||
+        lower.contains('radeon') ||
+        lower.contains('advanced micro devices') ||
+        RegExp(r'\bati\b').hasMatch(lower)) {
+      return GpuVendor.amd;
     }
     return GpuVendor.other;
   }

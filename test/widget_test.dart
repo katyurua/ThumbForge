@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:thumb_forge/models/thumbnail_config.dart';
 import 'package:thumb_forge/models/video_item.dart';
+import 'package:thumb_forge/services/gpu_detector.dart';
 import 'package:thumb_forge/services/thumbnail_extractor.dart';
 
 void main() {
@@ -53,6 +54,13 @@ void main() {
     expect(ts.length, 12);
     expect(ts.first, 0.0);
     expect(ts.last, 110.0);
+  });
+
+  test('GpuDetector identifies Intel Arc B580 despite Intel Corporation', () {
+    expect(
+      GpuDetector.detectVendor('Intel(R) Arc(TM) B580 Graphics', 'Intel Corporation'),
+      GpuVendor.intel,
+    );
   });
 
   test('formatTimestamp formats mm:ss and hh:mm:ss', () {
