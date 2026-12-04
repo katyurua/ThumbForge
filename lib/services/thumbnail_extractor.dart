@@ -106,7 +106,7 @@ class ThumbnailExtractor {
 
     if (result.exitCode != 0) {
       AppLogger.error('ffprobe failed for $videoPath: ${result.stderr}');
-      throw Exception('ffprobe 读取失败: ${result.stderr}');
+      throw Exception('ffprobe failed: ${result.stderr}');
     }
 
     final jsonMap = jsonDecode(result.stdout as String) as Map<String, dynamic>;
@@ -909,7 +909,7 @@ class ThumbnailExtractor {
       );
       if (res.bytes != null && res.bytes!.isNotEmpty) {
         AppLogger.info(
-          'Accurate mode selected ${profile.backend.label} (${profile.name}, vf=${profile.vfArg}, seek=${seekStrategy.name}, pipe=${pipeFormat.name}) for $videoPath',
+          'Accurate mode selected ${profile.backend.name} (${profile.name}, vf=${profile.vfArg}, seek=${seekStrategy.name}, pipe=${pipeFormat.name}) for $videoPath',
         );
         return _AccurateProbeResult(
           profile: profile,

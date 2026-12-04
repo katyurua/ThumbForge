@@ -1,13 +1,10 @@
 import 'dart:ui' as ui;
 
 enum DecoderBackend {
-  keyframeFast('关键帧直出'),
-  gpuDecode('GPU 解码'),
-  gpuAccel('GPU 加速'),
-  cpuDecode('CPU 解码');
-
-  const DecoderBackend(this.label);
-  final String label;
+  keyframeFast,
+  gpuDecode,
+  gpuAccel,
+  cpuDecode;
 }
 
 class VideoMetadata {

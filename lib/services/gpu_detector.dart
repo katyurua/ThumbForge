@@ -6,7 +6,7 @@ enum GpuVendor {
   nvidia('NVIDIA'),
   amd('AMD'),
   intel('Intel'),
-  other('其他');
+  other('Other');
 
   const GpuVendor(this.label);
   final String label;
@@ -30,7 +30,7 @@ class GpuDevice {
   String get id => pnpDeviceId.isNotEmpty ? pnpDeviceId : '$adapterIndex:$name';
 
   String get displayLabel =>
-      '$name (${vendor.label}${isIntegrated ? '核显' : '独显'})';
+      '$name (${vendor.label} ${isIntegrated ? 'iGPU' : 'dGPU'})';
 }
 
 class GpuDetector {

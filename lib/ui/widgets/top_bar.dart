@@ -36,12 +36,6 @@ class TopBar extends StatelessWidget {
       FfmpegSource.missing => const Color(0xFFEF4444),
     };
 
-    final sourceLabel = switch (ff.source) {
-      FfmpegSource.systemPath => s.sourceSystemPath,
-      FfmpegSource.localFolder => s.sourceLocalFolder,
-      FfmpegSource.missing => s.sourceMissing,
-    };
-
     return Container(
       height: 52,
       padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -80,7 +74,7 @@ class TopBar extends StatelessWidget {
                       value: lang,
                       child: Padding(
                         padding: const EdgeInsets.only(right: 6),
-                        child: Text(lang.nativeLabel),
+                        child: Text(s.languageOptionLabel(lang)),
                       ),
                     ),
                   )
@@ -133,7 +127,7 @@ class TopBar extends StatelessWidget {
                     controller.isCheckingFfmpeg
                         ? s.checkingFfmpeg
                         : ff.isReady
-                            ? s.ffmpegReady(sourceLabel)
+                            ? s.ffmpegReady(ff.source)
                             : s.ffmpegMissingShort,
                     style: TextStyle(
                       fontSize: 12,

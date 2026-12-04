@@ -40,8 +40,8 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _pickVideos() async {
-    const typeGroup = XTypeGroup(
-      label: '视频文件',
+    final typeGroup = XTypeGroup(
+      label: _ctrl.strings.videoFileTypeLabel,
       extensions: [
         'mp4',
         'mkv',

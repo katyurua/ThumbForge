@@ -269,7 +269,7 @@ class ContactSheetComposer {
     final byteData =
         await image.toByteData(format: ui.ImageByteFormat.rawRgba);
     if (byteData == null) {
-      throw Exception('无法读取图像像素数据');
+      throw Exception('Failed to read image RGBA bytes');
     }
 
     final width = image.width;

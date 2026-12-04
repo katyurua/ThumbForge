@@ -3,22 +3,20 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 enum OutputFormat {
-  png('png', 'PNG', '无损通用 (默认)', supportsQuality: false),
-  jpg('jpg', 'JPG', '高压缩体积小', supportsQuality: true),
-  webp('webp', 'WebP', 'LibWebP 高效编码', supportsQuality: true),
-  bmp('bmp', 'BMP', '无压缩位图', supportsQuality: false),
-  tiff('tiff', 'TIFF', '高保真归档', supportsQuality: false);
+  png('png', 'PNG', supportsQuality: false),
+  jpg('jpg', 'JPG', supportsQuality: true),
+  webp('webp', 'WebP', supportsQuality: true),
+  bmp('bmp', 'BMP', supportsQuality: false),
+  tiff('tiff', 'TIFF', supportsQuality: false);
 
   const OutputFormat(
     this.extension,
-    this.label,
-    this.description, {
+    this.label, {
     required this.supportsQuality,
   });
 
   final String extension;
   final String label;
-  final String description;
   final bool supportsQuality;
 
   static OutputFormat fromString(String? value) {
@@ -30,12 +28,9 @@ enum OutputFormat {
 }
 
 enum OutputDirectoryMode {
-  sameAsVideo('视频所在目录'),
-  portableOutput('工具目录 /output'),
-  custom('自定义目录');
-
-  const OutputDirectoryMode(this.label);
-  final String label;
+  sameAsVideo,
+  portableOutput,
+  custom;
 
   static OutputDirectoryMode fromString(String? value) {
     return OutputDirectoryMode.values.firstWhere(
@@ -46,19 +41,16 @@ enum OutputDirectoryMode {
 }
 
 enum DecodeModePreference {
-  auto('自动优先 (显卡硬解优先)'),
-  qsvScale('Intel QSV + GPU帧输出'),
-  qsv('Intel QSV 解码'),
-  cudaScale('NVIDIA CUDA + GPU帧输出'),
-  cuda('NVIDIA CUDA 解码'),
-  d3d12va('Direct3D 12 (D3D12VA)'),
-  d3d11va('Direct3D 11 (D3D11VA)'),
-  dxva2('DXVA2 硬件加速'),
-  vulkan('Vulkan 硬解'),
-  cpu('纯 CPU 软件解码');
-
-  const DecodeModePreference(this.label);
-  final String label;
+  auto,
+  qsvScale,
+  qsv,
+  cudaScale,
+  cuda,
+  d3d12va,
+  d3d11va,
+  dxva2,
+  vulkan,
+  cpu;
 
   static DecodeModePreference fromString(String? value) {
     return DecodeModePreference.values.firstWhere(
@@ -69,18 +61,15 @@ enum DecodeModePreference {
 }
 
 enum ScaleBackendPreference {
-  auto('自动匹配 (随解码器)'),
-  gpuQsv('GPU 缩放: scale_qsv (Intel)'),
-  gpuCuda('GPU 缩放: scale_cuda (NVIDIA)'),
-  gpuVulkan('GPU 缩放: scale_vulkan'),
-  gpuLibplacebo('GPU 缩放: libplacebo'),
-  cpuFastBilinear('CPU 缩放: fast_bilinear (最快)'),
-  cpuBilinear('CPU 缩放: bilinear'),
-  cpuBicubic('CPU 缩放: bicubic (锐利)'),
-  cpuLanczos('CPU 缩放: lanczos (高画质)');
-
-  const ScaleBackendPreference(this.label);
-  final String label;
+  auto,
+  gpuQsv,
+  gpuCuda,
+  gpuVulkan,
+  gpuLibplacebo,
+  cpuFastBilinear,
+  cpuBilinear,
+  cpuBicubic,
+  cpuLanczos;
 
   static ScaleBackendPreference fromString(String? value) {
     return ScaleBackendPreference.values.firstWhere(
@@ -91,12 +80,9 @@ enum ScaleBackendPreference {
 }
 
 enum SeekStrategyPreference {
-  fastInputSeek('-ss 前置 (极速跳转+精确解码)'),
-  accurateOutputSeek('-ss 后置 (全量顺序解码)'),
-  noAccurateSeek('-noaccurate_seek (强制关键帧)');
-
-  const SeekStrategyPreference(this.label);
-  final String label;
+  fastInputSeek,
+  accurateOutputSeek,
+  noAccurateSeek;
 
   static SeekStrategyPreference fromString(String? value) {
     return SeekStrategyPreference.values.firstWhere(
@@ -107,12 +93,9 @@ enum SeekStrategyPreference {
 }
 
 enum PipeFormatPreference {
-  bmp('BMP 无压缩管道 (最快)'),
-  png('PNG 管道 (内存占用低)'),
-  mjpeg('MJPEG 管道 (极小带宽)');
-
-  const PipeFormatPreference(this.label);
-  final String label;
+  bmp,
+  png,
+  mjpeg;
 
   static PipeFormatPreference fromString(String? value) {
     return PipeFormatPreference.values.firstWhere(
@@ -123,12 +106,9 @@ enum PipeFormatPreference {
 }
 
 enum HwDownloadFormatPreference {
-  nv12('nv12 (通用默认)'),
-  bgr0('bgr0 (RGB直出)'),
-  yuv420p('yuv420p (兼容性最佳)');
-
-  const HwDownloadFormatPreference(this.label);
-  final String label;
+  nv12,
+  bgr0,
+  yuv420p;
 
   static HwDownloadFormatPreference fromString(String? value) {
     return HwDownloadFormatPreference.values.firstWhere(
@@ -140,11 +120,11 @@ enum HwDownloadFormatPreference {
 
 /// 5 distinct background color presets (no duplicates).
 const List<int> kBackgroundColorPresets = [
-  0xFF0A0B0E, // 深邃黑
-  0xFF1E293B, // 石板蓝灰
-  0xFF2D2640, // 暗夜紫灰
-  0xFFD1D5DB, // 中性浅灰
-  0xFFFFFFFF, // 纯白
+  0xFF0A0B0E,
+  0xFF1E293B,
+  0xFF2D2640,
+  0xFFD1D5DB,
+  0xFFFFFFFF,
 ];
 
 /// Computed layout metrics so output width + remainder padding are exact to 1px.

@@ -347,7 +347,7 @@ class _SidebarPanelState extends State<SidebarPanel> {
                     (m) => DropdownMenuItem<DecodeModePreference>(
                       value: m,
                       child: Text(
-                        m.label,
+                        s.decodeModeOption(m),
                         style: const TextStyle(fontSize: 12),
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -374,7 +374,7 @@ class _SidebarPanelState extends State<SidebarPanel> {
                     (m) => DropdownMenuItem<ScaleBackendPreference>(
                       value: m,
                       child: Text(
-                        m.label,
+                        s.scaleBackendOption(m),
                         style: const TextStyle(fontSize: 12),
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -401,7 +401,7 @@ class _SidebarPanelState extends State<SidebarPanel> {
                     (m) => DropdownMenuItem<SeekStrategyPreference>(
                       value: m,
                       child: Text(
-                        m.label,
+                        s.seekStrategyOption(m),
                         style: const TextStyle(fontSize: 12),
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -428,7 +428,7 @@ class _SidebarPanelState extends State<SidebarPanel> {
                     (m) => DropdownMenuItem<HwDownloadFormatPreference>(
                       value: m,
                       child: Text(
-                        m.label,
+                        s.hwDownloadOption(m),
                         style: const TextStyle(fontSize: 12),
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -455,7 +455,7 @@ class _SidebarPanelState extends State<SidebarPanel> {
                     (m) => DropdownMenuItem<PipeFormatPreference>(
                       value: m,
                       child: Text(
-                        m.label,
+                        s.pipeFormatOption(m),
                         style: const TextStyle(fontSize: 12),
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -602,7 +602,7 @@ class _SidebarPanelState extends State<SidebarPanel> {
                 .map(
                   (m) => DropdownMenuItem(
                     value: m,
-                    child: Text(m.label, style: const TextStyle(fontSize: 13)),
+                    child: Text(s.outputDirModeLabel(m), style: const TextStyle(fontSize: 13)),
                   ),
                 )
                 .toList(),
