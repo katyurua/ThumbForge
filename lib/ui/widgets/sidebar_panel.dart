@@ -80,7 +80,7 @@ class _SidebarPanelState extends State<SidebarPanel> {
   }
 
   Future<void> _pickCustomOutputDir() async {
-    final dir = await getDirectoryPath(confirmButtonText: '选择输出文件夹');
+    final dir = await getDirectoryPath(confirmButtonText: widget.controller.strings.pickOutputDialog);
     if (dir != null && dir.isNotEmpty) {
       widget.controller.updateConfig(
         widget.controller.config.copyWith(
@@ -95,6 +95,7 @@ class _SidebarPanelState extends State<SidebarPanel> {
   Widget build(BuildContext context) {
     final ctrl = widget.controller;
     final cfg = ctrl.config;
+    final s = ctrl.strings;
     final metrics = cfg.computeLayoutMetrics();
 
     final gpus = ctrl.detectedGpus;
@@ -112,13 +113,13 @@ class _SidebarPanelState extends State<SidebarPanel> {
                 child: FilledButton.icon(
                   onPressed: widget.onPickVideos,
                   icon: const Icon(Icons.add, size: 18),
-                  label: const Text('添加视频 (可拖入)'),
+                  label: Text(s.addVideosBtn),
                 ),
               ),
               if (ctrl.videos.isNotEmpty) ...[
                 const SizedBox(width: 8),
                 IconButton(
-                  tooltip: '清空列表',
+                  tooltip: s.clearList,
                   onPressed: ctrl.clearVideos,
                   icon: const Icon(Icons.delete_sweep_outlined, size: 20),
                 ),
@@ -176,13 +177,13 @@ class _SidebarPanelState extends State<SidebarPanel> {
           ],
 
           const SizedBox(height: 14),
-          _sectionTitle('网格与尺寸 (默认 3×4)'),
+          _sectionTitle(s.secGridSize),
           const SizedBox(height: 8),
           Row(
             children: [
               Expanded(
                 child: _stepperBox(
-                  label: '列数 (Columns)',
+                  label: s.columns,
                   value: cfg.columns,
                   min: 1,
                   max: 10,
@@ -192,7 +193,7 @@ class _SidebarPanelState extends State<SidebarPanel> {
               const SizedBox(width: 10),
               Expanded(
                 child: _stepperBox(
-                  label: '行数 (Rows)',
+                  label: s.rows,
                   value: cfg.rows,
                   min: 1,
                   max: 12,
@@ -205,11 +206,11 @@ class _SidebarPanelState extends State<SidebarPanel> {
           SwitchListTile(
             dense: true,
             contentPadding: EdgeInsets.zero,
-            title: const Text('指定输出图片总宽度', style: TextStyle(fontSize: 13)),
+            title: Text(s.useOutputWidth, style: const TextStyle(fontSize: 13)),
             subtitle: Text(
               cfg.useOutputWidth
-                  ? '已忽略单格宽度 • 单格 ${metrics.tileWidth}px • 两侧黑边 ${metrics.leftPadding}/${metrics.rightPadding}px'
-                  : '关闭时由单格宽度决定总宽度 (${metrics.totalWidth}px)',
+                  ? s.useOutputWidthOnSub(metrics.tileWidth, metrics.leftPadding, metrics.rightPadding)
+                  : s.useOutputWidthOffSub(metrics.totalWidth),
               style: const TextStyle(fontSize: 11, color: Color(0xFF9CA3AF)),
             ),
             value: cfg.useOutputWidth,
@@ -218,7 +219,7 @@ class _SidebarPanelState extends State<SidebarPanel> {
           ),
           if (cfg.useOutputWidth)
             _sliderRow(
-              label: '输出总宽度: ${cfg.outputWidth} px',
+              label: s.outputWidthLabel(cfg.outputWidth),
               value: cfg.outputWidth.toDouble(),
               min: 640,
               max: 4096,
@@ -228,7 +229,7 @@ class _SidebarPanelState extends State<SidebarPanel> {
             )
           else
             _sliderRow(
-              label: '单格宽度: ${cfg.tileWidth} px',
+              label: s.tileWidthLabel(cfg.tileWidth),
               value: cfg.tileWidth.toDouble(),
               min: 160,
               max: 960,
@@ -238,7 +239,7 @@ class _SidebarPanelState extends State<SidebarPanel> {
             ),
 
           _sliderRow(
-            label: '网格间距: ${cfg.spacing} px',
+            label: s.spacingLabel(cfg.spacing),
             value: cfg.spacing.toDouble(),
             min: 0,
             max: 32,
@@ -249,14 +250,14 @@ class _SidebarPanelState extends State<SidebarPanel> {
           SwitchListTile(
             dense: true,
             contentPadding: EdgeInsets.zero,
-            title: const Text('启用图片圆角', style: TextStyle(fontSize: 13)),
+            title: Text(s.enableRoundedCorners, style: const TextStyle(fontSize: 13)),
             value: cfg.enableRoundedCorners,
             onChanged: (v) =>
                 ctrl.updateConfig(cfg.copyWith(enableRoundedCorners: v)),
           ),
           if (cfg.enableRoundedCorners)
             _sliderRow(
-              label: '圆角半径: ${cfg.cornerRadius} px',
+              label: s.cornerRadiusLabel(cfg.cornerRadius),
               value: cfg.cornerRadius.toDouble(),
               min: 1,
               max: 24,
@@ -266,16 +267,15 @@ class _SidebarPanelState extends State<SidebarPanel> {
             ),
 
           const SizedBox(height: 6),
-          _sectionTitle('模式与外观'),
+          _sectionTitle(s.secModeAppearance),
           SwitchListTile(
             dense: true,
             contentPadding: EdgeInsets.zero,
-            title: const Text('精确模式 (按间隔秒数精确解码)',
-                style: TextStyle(fontSize: 13)),
+            title: Text(s.accurateMode, style: const TextStyle(fontSize: 13)),
             subtitle: Text(
               cfg.accurateMode
-                  ? '优先显卡硬解 (NV / AMD / Intel)，超出格数跳过'
-                  : '关闭时使用极速关键帧直出 (均分总时长)',
+                  ? s.accurateModeOnSub
+                  : s.accurateModeOffSub,
               style: const TextStyle(fontSize: 11, color: Color(0xFF9CA3AF)),
             ),
             value: cfg.accurateMode,
@@ -288,12 +288,12 @@ class _SidebarPanelState extends State<SidebarPanel> {
               focusNode: _intervalFocusNode,
               keyboardType: TextInputType.number,
               inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 isDense: true,
-                border: OutlineInputBorder(),
-                labelText: '截图间隔 (秒)',
-                hintText: '输入整数秒数，如 10',
-                suffixText: '秒 / 帧',
+                border: const OutlineInputBorder(),
+                labelText: s.intervalLabel,
+                hintText: s.intervalHint,
+                suffixText: s.intervalSuffix,
               ),
               onSubmitted: (_) => _commitIntervalInput(),
             ),
@@ -302,16 +302,16 @@ class _SidebarPanelState extends State<SidebarPanel> {
               DropdownButtonFormField<String>(
                 initialValue: effectiveGpuId,
                 isExpanded: true,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   isDense: true,
-                  border: OutlineInputBorder(),
-                  labelText: '硬解显卡选择 (检测到多个显卡)',
+                  border: const OutlineInputBorder(),
+                  labelText: s.gpuSelectLabel,
                 ),
                 items: [
-                  const DropdownMenuItem<String>(
+                  DropdownMenuItem<String>(
                     value: '',
                     child: Text(
-                      '自动优先 (独显优先)',
+                      s.gpuAutoPriority,
                       style: TextStyle(fontSize: 12),
                       overflow: TextOverflow.ellipsis,
                     ),
@@ -337,10 +337,10 @@ class _SidebarPanelState extends State<SidebarPanel> {
             DropdownButtonFormField<DecodeModePreference>(
               initialValue: cfg.selectedDecodeMode,
               isExpanded: true,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 isDense: true,
-                border: OutlineInputBorder(),
-                labelText: '解码方式 (支持手动指定测试)',
+                border: const OutlineInputBorder(),
+                labelText: s.decodeModeLabel,
               ),
               items: DecodeModePreference.values
                   .map(
@@ -364,10 +364,10 @@ class _SidebarPanelState extends State<SidebarPanel> {
             DropdownButtonFormField<ScaleBackendPreference>(
               initialValue: cfg.scaleBackend,
               isExpanded: true,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 isDense: true,
-                border: OutlineInputBorder(),
-                labelText: '缩放方式 (GPU / CPU 缩放)',
+                border: const OutlineInputBorder(),
+                labelText: s.scaleModeLabel,
               ),
               items: ScaleBackendPreference.values
                   .map(
@@ -391,10 +391,10 @@ class _SidebarPanelState extends State<SidebarPanel> {
             DropdownButtonFormField<SeekStrategyPreference>(
               initialValue: cfg.seekStrategy,
               isExpanded: true,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 isDense: true,
-                border: OutlineInputBorder(),
-                labelText: '定位策略 (Seek 方式)',
+                border: const OutlineInputBorder(),
+                labelText: s.seekStrategyLabel,
               ),
               items: SeekStrategyPreference.values
                   .map(
@@ -418,10 +418,10 @@ class _SidebarPanelState extends State<SidebarPanel> {
             DropdownButtonFormField<HwDownloadFormatPreference>(
               initialValue: cfg.hwDownloadFormat,
               isExpanded: true,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 isDense: true,
-                border: OutlineInputBorder(),
-                labelText: 'GPU 帧回传像素格式 (hwdownload)',
+                border: const OutlineInputBorder(),
+                labelText: s.hwDownloadLabel,
               ),
               items: HwDownloadFormatPreference.values
                   .map(
@@ -445,10 +445,10 @@ class _SidebarPanelState extends State<SidebarPanel> {
             DropdownButtonFormField<PipeFormatPreference>(
               initialValue: cfg.pipeFormat,
               isExpanded: true,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 isDense: true,
-                border: OutlineInputBorder(),
-                labelText: '内存管道格式 (image2pipe)',
+                border: const OutlineInputBorder(),
+                labelText: s.pipeFormatLabel,
               ),
               items: PipeFormatPreference.values
                   .map(
@@ -474,7 +474,7 @@ class _SidebarPanelState extends State<SidebarPanel> {
           SwitchListTile(
             dense: true,
             contentPadding: EdgeInsets.zero,
-            title: const Text('多视频时自动生成全部预览', style: TextStyle(fontSize: 13)),
+            title: Text(s.autoGenAll, style: const TextStyle(fontSize: 13)),
             value: cfg.autoGenerateAllPreviews,
             onChanged: (v) =>
                 ctrl.updateConfig(cfg.copyWith(autoGenerateAllPreviews: v)),
@@ -487,8 +487,8 @@ class _SidebarPanelState extends State<SidebarPanel> {
                   cfg.workerConcurrency.clamp(0, maxSafeWorkers);
               return _sliderRow(
                 label: clampedVal == 0
-                    ? '并发 FFmpeg 进程数: 自动 (上限 $maxSafeWorkers，避开 CPU 0)'
-                    : '并发 FFmpeg 进程数: $clampedVal / $maxSafeWorkers (避开 CPU 0)',
+                    ? s.concurrencyAuto(maxSafeWorkers)
+                    : s.concurrencyManual(clampedVal, maxSafeWorkers),
                 value: clampedVal.toDouble(),
                 min: 0,
                 max: maxSafeWorkers.toDouble(),
@@ -502,14 +502,14 @@ class _SidebarPanelState extends State<SidebarPanel> {
           SwitchListTile(
             dense: true,
             contentPadding: EdgeInsets.zero,
-            title: const Text('显示顶部视频信息', style: TextStyle(fontSize: 13)),
+            title: Text(s.showHeader, style: const TextStyle(fontSize: 13)),
             value: cfg.showHeader,
             onChanged: (v) => ctrl.updateConfig(cfg.copyWith(showHeader: v)),
           ),
           SwitchListTile(
             dense: true,
             contentPadding: EdgeInsets.zero,
-            title: const Text('显示每格时间戳', style: TextStyle(fontSize: 13)),
+            title: Text(s.showTimestamps, style: const TextStyle(fontSize: 13)),
             value: cfg.showTimestamps,
             onChanged: (v) =>
                 ctrl.updateConfig(cfg.copyWith(showTimestamps: v)),
@@ -517,7 +517,7 @@ class _SidebarPanelState extends State<SidebarPanel> {
           const SizedBox(height: 6),
           Row(
             children: [
-              const Text('背景色', style: TextStyle(fontSize: 12)),
+              Text(s.backgroundColor, style: const TextStyle(fontSize: 12)),
               const Spacer(),
               for (final colorVal in kBackgroundColorPresets)
                 GestureDetector(
@@ -544,14 +544,14 @@ class _SidebarPanelState extends State<SidebarPanel> {
           ),
 
           const SizedBox(height: 16),
-          _sectionTitle('输出格式与路径'),
+          _sectionTitle(s.secOutput),
           const SizedBox(height: 8),
           DropdownButtonFormField<OutputFormat>(
             initialValue: cfg.outputFormat,
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               isDense: true,
-              border: OutlineInputBorder(),
-              labelText: '图片格式',
+              border: const OutlineInputBorder(),
+              labelText: s.imageFormat,
             ),
             items: OutputFormat.values
                 .map(
@@ -574,7 +574,7 @@ class _SidebarPanelState extends State<SidebarPanel> {
             SwitchListTile(
               dense: true,
               contentPadding: EdgeInsets.zero,
-              title: const Text('WebP 无损模式', style: TextStyle(fontSize: 13)),
+              title: Text(s.webpLossless, style: const TextStyle(fontSize: 13)),
               value: cfg.webpLossless,
               onChanged: (v) =>
                   ctrl.updateConfig(cfg.copyWith(webpLossless: v)),
@@ -582,7 +582,7 @@ class _SidebarPanelState extends State<SidebarPanel> {
           if (cfg.outputFormat.supportsQuality &&
               !(cfg.outputFormat == OutputFormat.webp && cfg.webpLossless))
             _sliderRow(
-              label: '压缩质量: ${cfg.quality}%',
+              label: s.qualityLabel(cfg.quality),
               value: cfg.quality.toDouble(),
               min: 20,
               max: 100,
@@ -593,10 +593,10 @@ class _SidebarPanelState extends State<SidebarPanel> {
           const SizedBox(height: 10),
           DropdownButtonFormField<OutputDirectoryMode>(
             initialValue: cfg.outputDirMode,
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               isDense: true,
-              border: OutlineInputBorder(),
-              labelText: '保存位置',
+              border: const OutlineInputBorder(),
+              labelText: s.saveLocation,
             ),
             items: OutputDirectoryMode.values
                 .map(
@@ -618,7 +618,7 @@ class _SidebarPanelState extends State<SidebarPanel> {
               children: [
                 Expanded(
                   child: Text(
-                    cfg.customOutputDir.isEmpty ? '未选择目录' : cfg.customOutputDir,
+                    cfg.customOutputDir.isEmpty ? s.notSelected : cfg.customOutputDir,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
@@ -629,7 +629,7 @@ class _SidebarPanelState extends State<SidebarPanel> {
                 ),
                 TextButton(
                   onPressed: _pickCustomOutputDir,
-                  child: const Text('浏览'),
+                  child: Text(s.browse),
                 ),
               ],
             ),

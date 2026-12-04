@@ -145,18 +145,18 @@ class _HomePageState extends State<HomePage> {
                               width: 2,
                             ),
                           ),
-                          child: const Column(
+                          child: Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Icon(
+                              const Icon(
                                 Icons.video_file_outlined,
                                 size: 48,
                                 color: Color(0xFF4F8CFF),
                               ),
-                              SizedBox(height: 12),
+                              const SizedBox(height: 12),
                               Text(
-                                '松开即可添加单个或多个视频',
-                                style: TextStyle(
+                                _ctrl.strings.dropOverlay,
+                                style: const TextStyle(
                                   fontSize: 18,
                                   fontWeight: FontWeight.w600,
                                 ),

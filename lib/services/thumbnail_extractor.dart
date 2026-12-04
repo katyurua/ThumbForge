@@ -9,6 +9,7 @@ import '../models/video_item.dart';
 import 'app_logger.dart';
 import 'cpu_affinity.dart';
 import 'gpu_detector.dart';
+import 'win_path_helper.dart';
 
 class CancellationToken {
   bool _cancelled = false;
@@ -75,17 +76,33 @@ class ThumbnailExtractor {
     final file = File(videoPath);
     final fileSize = await file.length();
 
-    final result = await Process.run(ffprobePath, [
-      '-v',
-      'quiet',
-      '-print_format',
-      'json',
-      '-show_format',
-      '-show_streams',
-      '-select_streams',
-      'v:0',
-      videoPath,
-    ]);
+    Future<ProcessResult> runProbe(String targetPath) {
+      return Process.run(
+        ffprobePath,
+        [
+          '-v',
+          'error',
+          '-print_format',
+          'json',
+          '-show_entries',
+          'format=duration,bit_rate:stream=width,height,codec_name',
+          '-select_streams',
+          'v:0',
+          targetPath,
+        ],
+        stdoutEncoding: utf8,
+        stderrEncoding: utf8,
+      );
+    }
+
+    var result = await runProbe(videoPath);
+    if (result.exitCode != 0 && WinPathHelper.hasNonAscii(videoPath)) {
+      final shortPath = WinPathHelper.toShortPathIfAvailable(videoPath);
+      if (shortPath != videoPath) {
+        AppLogger.warn('Retrying ffprobe with Windows 8.3 short path: $shortPath');
+        result = await runProbe(shortPath);
+      }
+    }
 
     if (result.exitCode != 0) {
       AppLogger.error('ffprobe failed for $videoPath: ${result.stderr}');
@@ -744,6 +761,10 @@ class ThumbnailExtractor {
     int workerConcurrency = 0,
     CancellationToken? token,
   }) async {
+    final effectivePath = WinPathHelper.hasNonAscii(videoPath)
+        ? WinPathHelper.toShortPathIfAvailable(videoPath)
+        : videoPath;
+
     final timestamps = computeTimestamps(
       durationSec: metadata.durationSec,
       maxGridSlots: maxGridSlots,
@@ -769,7 +790,7 @@ class ThumbnailExtractor {
     if (!accurateMode) {
       final frames = await _extractBatch(
         ffmpegPath: ffmpegPath,
-        videoPath: videoPath,
+        videoPath: effectivePath,
         timestamps: timestamps,
         profile: cpuProfile,
         seekStrategy: SeekStrategyPreference.noAccurateSeek,
@@ -797,7 +818,7 @@ class ThumbnailExtractor {
 
     final probe = await _probeAccurateDecoder(
       ffmpegPath: ffmpegPath,
-      videoPath: videoPath,
+      videoPath: effectivePath,
       timestampSec: firstTs,
       profiles: profiles,
       seekStrategy: seekStrategy,
@@ -830,7 +851,7 @@ class ThumbnailExtractor {
       final restTimestamps = timestamps.sublist(1);
       final restFrames = await _extractBatch(
         ffmpegPath: ffmpegPath,
-        videoPath: videoPath,
+        videoPath: effectivePath,
         timestamps: restTimestamps,
         profile: probe.profile,
         seekStrategy: seekStrategy,

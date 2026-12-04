@@ -1,14 +1,12 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'portable_storage.dart';
 
 enum FfmpegSource {
-  systemPath('系统环境变量 PATH'),
-  localFolder('程序目录 ffmpeg 文件夹'),
-  missing('未检测到 FFmpeg');
-
-  const FfmpegSource(this.label);
-  final String label;
+  systemPath,
+  localFolder,
+  missing;
 }
 
 class FfmpegInfo {
@@ -33,10 +31,7 @@ class FfmpegInfo {
 class FfmpegLocator {
   FfmpegLocator._();
 
-  /// 1. Check system PATH first (`where ffmpeg` / `ffmpeg -version`).
-  /// 2. If not found in PATH, check `<appDir>/ffmpeg/` (and `<appDir>/ffmpeg/bin/`).
   static Future<FfmpegInfo> detect() async {
-    // Step 1: Check system PATH
     final pathFfmpeg = await _findInPath('ffmpeg');
     final pathFfprobe = await _findInPath('ffprobe');
     if (pathFfmpeg != null && pathFfprobe != null) {
@@ -51,7 +46,6 @@ class FfmpegLocator {
       }
     }
 
-    // Step 2: Check portable <appDir>/ffmpeg/ folder
     final base = PortableStorage.localFfmpegDir;
     final exeSuffix = Platform.isWindows ? '.exe' : '';
     final candidates = [
@@ -85,9 +79,17 @@ class FfmpegLocator {
   static Future<String?> _findInPath(String binary) async {
     try {
       final cmd = Platform.isWindows ? 'where' : 'which';
-      final result = await Process.run(cmd, [binary]);
-      if (result.exitCode == 0) {
-        final lines = (result.stdout as String)
+      // Read raw bytes to avoid FormatException on non-ASCII Windows paths
+      final result = await Process.run(cmd, [binary], stdoutEncoding: null);
+      if (result.exitCode == 0 && result.stdout is List<int>) {
+        final bytes = result.stdout as List<int>;
+        String decoded;
+        try {
+          decoded = systemEncoding.decode(bytes);
+        } catch (_) {
+          decoded = utf8.decode(bytes, allowMalformed: true);
+        }
+        final lines = decoded
             .split(RegExp(r'\r?\n'))
             .map((e) => e.trim())
             .where((e) => e.isNotEmpty)
@@ -102,7 +104,12 @@ class FfmpegLocator {
 
   static Future<String?> _readVersion(String executable) async {
     try {
-      final result = await Process.run(executable, ['-version']);
+      final result = await Process.run(
+        executable,
+        ['-version'],
+        stdoutEncoding: utf8,
+        stderrEncoding: utf8,
+      );
       if (result.exitCode == 0) {
         final firstLine = (result.stdout as String)
             .split(RegExp(r'\r?\n'))

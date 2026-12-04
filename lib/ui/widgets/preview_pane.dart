@@ -15,6 +15,7 @@ class PreviewPane extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final s = controller.strings;
     final current = controller.currentVideo;
 
     return Column(
@@ -26,7 +27,7 @@ class PreviewPane extends StatelessWidget {
           child: Row(
             children: [
               IconButton.outlined(
-                tooltip: '上一个 (←)',
+                tooltip: s.prevTooltip,
                 onPressed: controller.videos.length > 1
                     ? controller.previousVideo
                     : null,
@@ -34,7 +35,7 @@ class PreviewPane extends StatelessWidget {
               ),
               const SizedBox(width: 8),
               IconButton.outlined(
-                tooltip: '下一个 (→)',
+                tooltip: s.nextTooltip,
                 onPressed:
                     controller.videos.length > 1 ? controller.nextVideo : null,
                 icon: const Icon(Icons.chevron_right, size: 20),
@@ -42,13 +43,14 @@ class PreviewPane extends StatelessWidget {
               const SizedBox(width: 14),
               Expanded(
                 child: current == null
-                    ? const Text(
-                        '等待添加视频...',
-                        style: TextStyle(color: Color(0xFF9CA3AF), fontSize: 13),
+                    ? Text(
+                        s.waitingVideo,
+                        style: const TextStyle(
+                            color: Color(0xFF9CA3AF), fontSize: 13),
                       )
                     : Text(
                         '${controller.currentIndex + 1} / ${controller.videos.length}   ${current.name}'
-                        '${current.extractionMs != null ? '   •   耗时 ${current.extractionMs} ms' : ''}'
+                        '${current.extractionMs != null ? '   •   ${current.extractionMs} ms' : ''}'
                         '${current.decoderBackend != null ? '   •   ${current.decoderBackend!.label} (${current.decoderDetail ?? ''})' : ''}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -77,7 +79,7 @@ class PreviewPane extends StatelessWidget {
                     size: 14, color: Color(0xFF4F8CFF)),
                 const SizedBox(width: 8),
                 Text(
-                  '正在自动预生成全部预览 (${controller.preGenDone}/${controller.preGenTotal})',
+                  s.preGenerating(controller.preGenDone, controller.preGenTotal),
                   style: const TextStyle(fontSize: 12, color: Color(0xFFD1D5DB)),
                 ),
                 const SizedBox(width: 12),
@@ -108,7 +110,7 @@ class PreviewPane extends StatelessWidget {
               Expanded(
                 child: Text(
                   controller.statusMessage ??
-                      '所有配置与日志均保存在程序目录 (${PortableStorage.appDir})',
+                      s.defaultFooter(PortableStorage.appDir),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
@@ -133,7 +135,7 @@ class PreviewPane extends StatelessWidget {
                     ? controller.exportCurrent
                     : null,
                 icon: const Icon(Icons.image_outlined, size: 18),
-                label: const Text('导出当前'),
+                label: Text(s.exportCurrent),
               ),
               const SizedBox(width: 10),
               FilledButton.icon(
@@ -145,8 +147,8 @@ class PreviewPane extends StatelessWidget {
                 icon: const Icon(Icons.bolt, size: 18),
                 label: Text(
                   controller.videos.length > 1
-                      ? '批量导出全部 (${controller.videos.length})'
-                      : '导出缩略图',
+                      ? s.exportAll(controller.videos.length)
+                      : s.exportSingle,
                 ),
               ),
             ],
@@ -157,6 +159,8 @@ class PreviewPane extends StatelessWidget {
   }
 
   Widget _buildPreviewContent(VideoItem? current) {
+    final s = controller.strings;
+
     if (!controller.ffmpegInfo.isReady && !controller.isCheckingFfmpeg) {
       return Center(
         child: Column(
@@ -168,20 +172,20 @@ class PreviewPane extends StatelessWidget {
               color: Color(0xFFEF4444),
             ),
             const SizedBox(height: 12),
-            const Text(
-              '未检测到 FFmpeg / FFprobe',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+            Text(
+              s.ffmpegMissingTitle,
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
             ),
             const SizedBox(height: 8),
             Text(
-              '请将 FFmpeg 添加到系统 PATH，或放入 ${PortableStorage.localFfmpegDir}',
+              s.ffmpegMissingDesc(PortableStorage.localFfmpegDir),
               style: const TextStyle(color: Color(0xFF9CA3AF), fontSize: 13),
             ),
             const SizedBox(height: 16),
             FilledButton.icon(
               onPressed: controller.refreshFfmpeg,
               icon: const Icon(Icons.refresh),
-              label: const Text('重新检测'),
+              label: Text(s.rescan),
             ),
           ],
         ),
@@ -201,23 +205,27 @@ class PreviewPane extends StatelessWidget {
               borderRadius: BorderRadius.circular(16),
               border: Border.all(color: const Color(0xFF283044)),
             ),
-            child: const Column(
+            child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(
+                const Icon(
                   Icons.movie_creation_outlined,
                   size: 54,
                   color: Color(0xFF4F8CFF),
                 ),
-                SizedBox(height: 14),
+                const SizedBox(height: 14),
                 Text(
-                  '拖入单个或多个视频，或点击此处选择',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                  s.dropZoneTitle,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                      fontSize: 16, fontWeight: FontWeight.w600),
                 ),
-                SizedBox(height: 6),
+                const SizedBox(height: 6),
                 Text(
-                  '默认 3×4 网格 • 关键帧极速直出 • 支持精确解码模式',
-                  style: TextStyle(fontSize: 12, color: Color(0xFF9CA3AF)),
+                  s.dropZoneSubtitle,
+                  textAlign: TextAlign.center,
+                  style:
+                      const TextStyle(fontSize: 12, color: Color(0xFF9CA3AF)),
                 ),
               ],
             ),
@@ -229,7 +237,7 @@ class PreviewPane extends StatelessWidget {
     if (current.error != null) {
       return Center(
         child: Text(
-          '解析失败: ${current.error}',
+          s.parseFailed(current.error!),
           style: const TextStyle(color: Color(0xFFEF4444)),
         ),
       );
@@ -237,13 +245,14 @@ class PreviewPane extends StatelessWidget {
 
     final img = controller.previewImage;
     if (img == null) {
-      return const Center(
+      return Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            CircularProgressIndicator(),
-            SizedBox(height: 12),
-            Text('正在提取视频帧...', style: TextStyle(color: Color(0xFF9CA3AF))),
+            const CircularProgressIndicator(),
+            const SizedBox(height: 12),
+            Text(s.extractingFrames,
+                style: const TextStyle(color: Color(0xFF9CA3AF))),
           ],
         ),
       );

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
+import '../l10n/app_localizations.dart';
 import '../models/thumbnail_config.dart';
 import '../models/video_item.dart';
 import '../services/app_logger.dart';
@@ -57,6 +58,8 @@ class AppController extends ChangeNotifier {
   Timer? _extractDebounce;
   int _previewGenerationId = 0;
 
+  AppStrings get strings => AppStrings.resolve(config.language);
+
   VideoItem? get currentVideo =>
       videos.isEmpty ? null : videos[currentIndex.clamp(0, videos.length - 1)];
 
@@ -104,7 +107,7 @@ class AppController extends ChangeNotifier {
     }
 
     if (expanded.isEmpty) {
-      statusMessage = '未检测到支持的视频文件';
+      statusMessage = strings.msgNoSupportedVideos;
       notifyListeners();
       return;
     }
@@ -121,7 +124,7 @@ class AppController extends ChangeNotifier {
     }
 
     if (added == 0) {
-      statusMessage = '所选视频已在列表中';
+      statusMessage = strings.msgAlreadyInList;
       notifyListeners();
       return;
     }
@@ -129,7 +132,7 @@ class AppController extends ChangeNotifier {
     if (wasEmpty) {
       currentIndex = 0;
     }
-    statusMessage = '已添加 $added 个视频';
+    statusMessage = strings.msgAddedVideos(added);
     AppLogger.info('Added $added videos (total=${videos.length})');
     notifyListeners();
 
@@ -197,11 +200,12 @@ class AppController extends ChangeNotifier {
     videos.clear();
     currentIndex = 0;
     _replacePreviewImage(null);
-    statusMessage = '已清空列表';
+    statusMessage = strings.msgCleared;
     notifyListeners();
   }
 
   void updateConfig(ThumbnailConfig next, {bool debounceExtract = true}) {
+    final prevLang = config.language;
     final prevSig = currentExtractionSignature;
     final wasAutoPreGen = config.autoGenerateAllPreviews;
     config = next;
@@ -227,6 +231,9 @@ class AppController extends ChangeNotifier {
       notifyListeners();
     }
 
+    if (prevLang != config.language && currentVideo != null) {
+      unawaited(_recomposePreviewOnly());
+    }
     if (currentVideo == null) return;
 
     if (needReExtract) {
@@ -449,18 +456,18 @@ class AppController extends ChangeNotifier {
     isExporting = true;
     exportDone = 0;
     exportTotal = 1;
-    statusMessage = '正在导出 ${item.name}...';
+    statusMessage = strings.msgExporting(item.name);
     notifyListeners();
 
     final sw = Stopwatch()..start();
     try {
       final outPath = await _exportSingleVideo(item);
       exportDone = 1;
-      statusMessage = '导出成功 (${sw.elapsedMilliseconds} ms): $outPath';
+      statusMessage = strings.msgExportSuccess(sw.elapsedMilliseconds, outPath);
       AppLogger.info('Exported single: $outPath in ${sw.elapsedMilliseconds}ms');
       return outPath;
     } catch (e, st) {
-      statusMessage = '导出失败: $e';
+      statusMessage = strings.msgExportFailed(e.toString());
       AppLogger.error('Export failed for ${item.name}', e, st);
       return null;
     } finally {
@@ -475,7 +482,7 @@ class AppController extends ChangeNotifier {
     isExporting = true;
     exportDone = 0;
     exportTotal = videos.length;
-    statusMessage = '正在批量导出 ${videos.length} 个视频...';
+    statusMessage = strings.msgBatchExporting(videos.length);
     notifyListeners();
 
     final sw = Stopwatch()..start();
@@ -485,14 +492,14 @@ class AppController extends ChangeNotifier {
         await _exportSingleVideo(item);
         success++;
         exportDone = success;
-        statusMessage = '正在批量导出 ($success/${videos.length}): ${item.name}';
+        statusMessage = strings.msgBatchProgress(success, videos.length, item.name);
         notifyListeners();
       }
       statusMessage =
-          '批量导出完成：$success/${videos.length} 个文件，总耗时 ${(sw.elapsedMilliseconds / 1000).toStringAsFixed(2)}s';
+          strings.msgBatchDone(success, videos.length, (sw.elapsedMilliseconds / 1000).toStringAsFixed(2));
       AppLogger.info('Batch export complete: $success/${videos.length} in ${sw.elapsedMilliseconds}ms');
     } catch (e, st) {
-      statusMessage = '批量导出中断 ($success/${videos.length}): $e';
+      statusMessage = strings.msgBatchInterrupted(success, videos.length, e.toString());
       AppLogger.error('Batch export failed', e, st);
     } finally {
       isExporting = false;

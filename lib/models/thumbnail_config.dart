@@ -1,3 +1,4 @@
+import '../l10n/app_localizations.dart';
 import 'dart:convert';
 import 'dart:math' as math;
 
@@ -192,6 +193,7 @@ class ThumbnailConfig {
     this.outputFormat = OutputFormat.png,
     this.quality = 88,
     this.webpLossless = false,
+    this.language = AppLanguage.auto,
     this.outputDirMode = OutputDirectoryMode.sameAsVideo,
     this.customOutputDir = '',
   });
@@ -221,6 +223,7 @@ class ThumbnailConfig {
   final OutputFormat outputFormat;
   final int quality;
   final bool webpLossless;
+  final AppLanguage language;
   final OutputDirectoryMode outputDirMode;
   final String customOutputDir;
 
@@ -290,6 +293,7 @@ class ThumbnailConfig {
     OutputFormat? outputFormat,
     int? quality,
     bool? webpLossless,
+    AppLanguage? language,
     OutputDirectoryMode? outputDirMode,
     String? customOutputDir,
   }) {
@@ -320,6 +324,7 @@ class ThumbnailConfig {
       outputFormat: outputFormat ?? this.outputFormat,
       quality: quality ?? this.quality,
       webpLossless: webpLossless ?? this.webpLossless,
+      language: language ?? this.language,
       outputDirMode: outputDirMode ?? this.outputDirMode,
       customOutputDir: customOutputDir ?? this.customOutputDir,
     );
@@ -351,6 +356,7 @@ class ThumbnailConfig {
         'outputFormat': outputFormat.name,
         'quality': quality,
         'webpLossless': webpLossless,
+        'language': language.code,
         'outputDirMode': outputDirMode.name,
         'customOutputDir': customOutputDir,
       };
@@ -392,6 +398,7 @@ class ThumbnailConfig {
       outputFormat: OutputFormat.fromString(json['outputFormat'] as String?),
       quality: (json['quality'] as int? ?? 88).clamp(10, 100),
       webpLossless: json['webpLossless'] as bool? ?? false,
+      language: AppLanguage.fromString(json['language'] as String?),
       outputDirMode:
           OutputDirectoryMode.fromString(json['outputDirMode'] as String?),
       customOutputDir: json['customOutputDir'] as String? ?? '',

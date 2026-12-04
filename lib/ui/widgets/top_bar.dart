@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import '../../l10n/app_localizations.dart';
 import '../../services/ffmpeg_locator.dart';
 import '../../services/portable_storage.dart';
 import '../../state/app_controller.dart';
@@ -27,11 +28,18 @@ class TopBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final s = controller.strings;
     final ff = controller.ffmpegInfo;
     final Color badgeColor = switch (ff.source) {
       FfmpegSource.systemPath => const Color(0xFF22C55E),
       FfmpegSource.localFolder => const Color(0xFF38BDF8),
       FfmpegSource.missing => const Color(0xFFEF4444),
+    };
+
+    final sourceLabel = switch (ff.source) {
+      FfmpegSource.systemPath => s.sourceSystemPath,
+      FfmpegSource.localFolder => s.sourceLocalFolder,
+      FfmpegSource.missing => s.sourceMissing,
     };
 
     return Container(
@@ -59,16 +67,46 @@ class TopBar extends StatelessWidget {
             ),
           ),
           const Spacer(),
+          // Language selector
+          DropdownButtonHideUnderline(
+            child: DropdownButton<AppLanguage>(
+              value: controller.config.language,
+              icon: const Icon(Icons.language, size: 16),
+              style: const TextStyle(fontSize: 12, color: Colors.white),
+              dropdownColor: const Color(0xFF1B202C),
+              items: AppLanguage.values
+                  .map(
+                    (lang) => DropdownMenuItem<AppLanguage>(
+                      value: lang,
+                      child: Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: Text(lang.nativeLabel),
+                      ),
+                    ),
+                  )
+                  .toList(),
+              onChanged: (lang) {
+                if (lang != null) {
+                  controller.updateConfig(
+                    controller.config.copyWith(language: lang),
+                    debounceExtract: false,
+                  );
+                }
+              },
+            ),
+          ),
+          const SizedBox(width: 8),
           TextButton.icon(
             onPressed: _openLogsFolder,
             icon: const Icon(Icons.receipt_long_outlined, size: 16),
-            label: const Text('日志目录', style: TextStyle(fontSize: 12)),
+            label: Text(s.logsFolder, style: const TextStyle(fontSize: 12)),
           ),
           const SizedBox(width: 8),
           InkWell(
             onTap: () => showDialog<void>(
               context: context,
               builder: (_) => FfmpegGuideDialog(
+                strings: s,
                 onRefresh: controller.refreshFfmpeg,
               ),
             ),
@@ -93,10 +131,10 @@ class TopBar extends StatelessWidget {
                   const SizedBox(width: 6),
                   Text(
                     controller.isCheckingFfmpeg
-                        ? '正在检测 FFmpeg...'
+                        ? s.checkingFfmpeg
                         : ff.isReady
-                            ? 'FFmpeg 就绪 (${ff.source.label})'
-                            : '未检测到 FFmpeg — 点击查看配置',
+                            ? s.ffmpegReady(sourceLabel)
+                            : s.ffmpegMissingShort,
                     style: TextStyle(
                       fontSize: 12,
                       color: badgeColor,
@@ -109,7 +147,7 @@ class TopBar extends StatelessWidget {
           ),
           const SizedBox(width: 6),
           IconButton(
-            tooltip: '重新检测 FFmpeg',
+            tooltip: s.rescanFfmpeg,
             onPressed:
                 controller.isCheckingFfmpeg ? null : controller.refreshFfmpeg,
             icon: const Icon(Icons.refresh, size: 18),

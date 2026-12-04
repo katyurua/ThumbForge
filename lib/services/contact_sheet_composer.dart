@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:image/image.dart' as img;
+import '../l10n/app_localizations.dart';
 import '../models/thumbnail_config.dart';
 import '../models/video_item.dart';
 
@@ -176,12 +177,21 @@ class ContactSheetComposer {
     titlePara.dispose();
 
     final meta = item.metadata;
-    final modeTag = config.accurateMode
-        ? '精确模式 (${config.intervalSeconds.toStringAsFixed(config.intervalSeconds % 1 == 0 ? 0 : 1)}s)'
-        : '关键帧模式';
+    final s = AppStrings.resolve(config.language);
+    final intervalStr = config.intervalSeconds
+        .toStringAsFixed(config.intervalSeconds % 1 == 0 ? 0 : 1);
     final infoLine = meta != null
-        ? '时长 ${meta.formattedDuration}   •   分辨率 ${meta.resolutionText}   •   编码 ${meta.codec}   •   大小 ${meta.formattedFileSize}   •   ${config.columns}×${config.rows} $modeTag'
-        : '${config.columns}×${config.rows} $modeTag';
+        ? s.headerInfo(
+            duration: meta.formattedDuration,
+            resolution: meta.resolutionText,
+            codec: meta.codec,
+            size: meta.formattedFileSize,
+            cols: config.columns,
+            rows: config.rows,
+            accurateMode: config.accurateMode,
+            intervalStr: intervalStr,
+          )
+        : '${config.columns}×${config.rows}';
 
     final metaBuilder = ui.ParagraphBuilder(
       ui.ParagraphStyle(
