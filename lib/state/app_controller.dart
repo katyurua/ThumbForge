@@ -315,7 +315,7 @@ class AppController extends ChangeNotifier {
       item.extractionMs = sw.elapsedMilliseconds;
       item.isLoading = false;
       AppLogger.info(
-        'Extracted ${res.frames.length} frames for ${item.name} in ${item.extractionMs}ms (${res.backend.label})',
+        'Extracted ${res.frames.length} frames for ${item.name} in ${item.extractionMs}ms (${res.backend.name})',
       );
       notifyListeners();
 
