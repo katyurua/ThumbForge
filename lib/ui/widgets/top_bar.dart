@@ -44,9 +44,9 @@ class TopBar extends StatelessWidget {
         children: [
           const Icon(Icons.grid_view_rounded, color: Color(0xFF4F8CFF)),
           const SizedBox(width: 10),
-          const Text(
-            'ThumbForge',
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+          Text(
+            s.appTitle,
+            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
           ),
           const SizedBox(width: 8),
           Container(
@@ -55,38 +55,60 @@ class TopBar extends StatelessWidget {
               color: const Color(0xFF1F2432),
               borderRadius: BorderRadius.circular(6),
             ),
-            child: const Text(
-              'Portable',
-              style: TextStyle(fontSize: 11, color: Color(0xFF9CA3AF)),
+            child: Text(
+              s.portableBadge,
+              style: const TextStyle(fontSize: 11, color: Color(0xFF9CA3AF)),
             ),
           ),
           const Spacer(),
-          // Language selector
-          DropdownButtonHideUnderline(
-            child: DropdownButton<AppLanguage>(
-              value: controller.config.language,
-              icon: const Icon(Icons.language, size: 16),
-              style: const TextStyle(fontSize: 12, color: Colors.white),
-              dropdownColor: const Color(0xFF1B202C),
-              items: AppLanguage.values
-                  .map(
-                    (lang) => DropdownMenuItem<AppLanguage>(
-                      value: lang,
-                      child: Padding(
-                        padding: const EdgeInsets.only(right: 6),
-                        child: Text(s.languageOptionLabel(lang)),
-                      ),
+          PopupMenuButton<AppLanguage>(
+            tooltip: s.languageOptionLabel(controller.config.language),
+            initialValue: controller.config.language,
+            onSelected: (lang) {
+              controller.updateConfig(
+                controller.config.copyWith(language: lang),
+                debounceExtract: false,
+              );
+            },
+            itemBuilder: (_) => AppLanguage.values
+                .map(
+                  (lang) => PopupMenuItem<AppLanguage>(
+                    value: lang,
+                    child: Row(
+                      children: [
+                        Icon(
+                          controller.config.language == lang
+                              ? Icons.check
+                              : Icons.circle_outlined,
+                          size: 14,
+                          color: controller.config.language == lang
+                              ? const Color(0xFF4F8CFF)
+                              : Colors.transparent,
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          s.languageOptionLabel(lang),
+                          style: const TextStyle(fontSize: 13),
+                        ),
+                      ],
                     ),
-                  )
-                  .toList(),
-              onChanged: (lang) {
-                if (lang != null) {
-                  controller.updateConfig(
-                    controller.config.copyWith(language: lang),
-                    debounceExtract: false,
-                  );
-                }
-              },
+                  ),
+                )
+                .toList(),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.language, size: 16),
+                  const SizedBox(width: 6),
+                  Text(
+                    s.languageOptionLabel(controller.config.language),
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                  const Icon(Icons.arrow_drop_down, size: 16),
+                ],
+              ),
             ),
           ),
           const SizedBox(width: 8),

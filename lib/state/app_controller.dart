@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:path/path.dart' as p;
 import '../l10n/app_localizations.dart';
 import '../models/thumbnail_config.dart';
@@ -231,8 +231,8 @@ class AppController extends ChangeNotifier {
       notifyListeners();
     }
 
-    if (prevLang != config.language && currentVideo != null) {
-      unawaited(_recomposePreviewOnly());
+    if (prevLang != config.language && currentVideo != null && !needReExtract) {
+      Future.microtask(() => _recomposePreviewOnly());
     }
     if (currentVideo == null) return;
 
@@ -446,7 +446,15 @@ class AppController extends ChangeNotifier {
   void _replacePreviewImage(ui.Image? next) {
     final old = previewImage;
     previewImage = next;
-    old?.dispose();
+    if (old != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        Future<void>.delayed(const Duration(milliseconds: 60), () {
+          try {
+            old.dispose();
+          } catch (_) {}
+        });
+      });
+    }
   }
 
   Future<String?> exportCurrent() async {
