@@ -8,6 +8,7 @@ import 'package:image/image.dart' as img;
 import '../l10n/app_localizations.dart';
 import '../models/thumbnail_config.dart';
 import '../models/video_item.dart';
+import 'app_logger.dart';
 
 class ContactSheetComposer {
   ContactSheetComposer._();
@@ -19,6 +20,7 @@ class ContactSheetComposer {
     required VideoItem item,
     required ThumbnailConfig config,
   }) async {
+    final sw = Stopwatch()..start();
     final frames = item.frames;
     final meta = item.metadata;
     final cols = config.columns;
@@ -46,98 +48,133 @@ class ContactSheetComposer {
     final totalW = metrics.totalWidth;
     final totalH =
         (tbPad * 2 + headerHeight + rows * tileH + (rows - 1) * gap).ceil();
+    final estRgbaMb = (totalW * totalH * 4 / (1024 * 1024)).toStringAsFixed(2);
 
-    final recorder = ui.PictureRecorder();
-    final canvas = Canvas(
-      recorder,
-      Rect.fromLTWH(0, 0, totalW.toDouble(), totalH.toDouble()),
+    AppLogger.info(
+      'composeToUiImage() START video="${item.name}" frames=${frames.length} grid=${cols}x$rows tile=${tileW.toInt()}x${tileH.toInt()} aspect=${aspect.toStringAsFixed(3)} canvas=${totalW}x$totalH estRgba=${estRgbaMb}MB pad=(L:$leftPad,R:$rightPad,TB:$tbPad) gap=$gap headerH=${headerHeight.toStringAsFixed(1)} radius=${config.effectiveCornerRadius}',
+      tag: 'COMPOSE',
     );
 
-    final bgColor = Color(config.backgroundColorValue);
-    final isLightBg = bgColor.computeLuminance() > 0.45;
-    final primaryText = isLightBg ? const Color(0xFF14161A) : Colors.white;
-    final secondaryText =
-        isLightBg ? const Color(0xFF4B5563) : const Color(0xFF9CA3AF);
-
-    // 1. Background
-    canvas.drawRect(
-      Rect.fromLTWH(0, 0, totalW.toDouble(), totalH.toDouble()),
-      Paint()..color = bgColor,
-    );
-
-    // 2. Optional Header
-    if (config.showHeader) {
-      _drawHeader(
-        canvas: canvas,
-        item: item,
-        config: config,
-        leftPad: leftPad,
-        topPad: tbPad,
-        contentWidth: totalW - leftPad - rightPad,
-        primaryText: primaryText,
-        secondaryText: secondaryText,
+    if (totalW <= 0 || totalH <= 0) {
+      AppLogger.error(
+        'composeToUiImage() invalid canvas dimensions ${totalW}x$totalH',
+        null,
+        null,
+        'COMPOSE',
       );
+      throw StateError('Invalid contact sheet dimensions: ${totalW}x$totalH');
     }
 
-    // 3. Tiles
-    final gridTop = tbPad + headerHeight;
-    final radius = config.effectiveCornerRadius.toDouble();
-    final imagePaint = Paint()..filterQuality = FilterQuality.medium;
+    try {
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(
+        recorder,
+        Rect.fromLTWH(0, 0, totalW.toDouble(), totalH.toDouble()),
+      );
 
-    for (int r = 0; r < rows; r++) {
-      for (int c = 0; c < cols; c++) {
-        final idx = r * cols + c;
-        final x = leftPad + c * (tileW + gap);
-        final y = gridTop + r * (tileH + gap);
-        final rect = Rect.fromLTWH(x, y, tileW, tileH);
+      final bgColor = Color(config.backgroundColorValue);
+      final isLightBg = bgColor.computeLuminance() > 0.45;
+      final primaryText = isLightBg ? const Color(0xFF14161A) : Colors.white;
+      final secondaryText =
+          isLightBg ? const Color(0xFF4B5563) : const Color(0xFF9CA3AF);
 
-        if (idx < frames.length) {
-          final frame = frames[idx];
-          final src = Rect.fromLTWH(
-            0,
-            0,
-            frame.image.width.toDouble(),
-            frame.image.height.toDouble(),
-          );
+      // 1. Background
+      AppLogger.debug('composeToUiImage() drawing background color=0x${config.backgroundColorValue.toRadixString(16)}', tag: 'COMPOSE');
+      canvas.drawRect(
+        Rect.fromLTWH(0, 0, totalW.toDouble(), totalH.toDouble()),
+        Paint()..color = bgColor,
+      );
 
-          canvas.save();
-          if (radius > 0) {
-            canvas.clipRRect(
-              RRect.fromRectAndRadius(rect, Radius.circular(radius)),
+      // 2. Optional Header
+      if (config.showHeader) {
+        AppLogger.debug('composeToUiImage() drawing header', tag: 'COMPOSE');
+        _drawHeader(
+          canvas: canvas,
+          item: item,
+          config: config,
+          leftPad: leftPad,
+          topPad: tbPad,
+          contentWidth: totalW - leftPad - rightPad,
+          primaryText: primaryText,
+          secondaryText: secondaryText,
+        );
+      }
+
+      // 3. Tiles
+      final gridTop = tbPad + headerHeight;
+      final radius = config.effectiveCornerRadius.toDouble();
+      final imagePaint = Paint()..filterQuality = FilterQuality.medium;
+
+      for (int r = 0; r < rows; r++) {
+        for (int c = 0; c < cols; c++) {
+          final idx = r * cols + c;
+          final x = leftPad + c * (tileW + gap);
+          final y = gridTop + r * (tileH + gap);
+          final rect = Rect.fromLTWH(x, y, tileW, tileH);
+
+          if (idx < frames.length) {
+            final frame = frames[idx];
+            final src = Rect.fromLTWH(
+              0,
+              0,
+              frame.image.width.toDouble(),
+              frame.image.height.toDouble(),
             );
-          }
-          canvas.drawImageRect(frame.image, src, rect, imagePaint);
-          canvas.restore();
 
-          if (config.showTimestamps) {
-            _drawTimestampBadge(
-              canvas: canvas,
-              rect: rect,
-              label: formatTimestamp(frame.timestampSec),
-              tileWidth: tileW,
-            );
-          }
-        } else {
-          final placeholderPaint = Paint()
-            ..color = isLightBg
-                ? Colors.black.withValues(alpha: 0.06)
-                : Colors.white.withValues(alpha: 0.05);
-          if (radius > 0) {
-            canvas.drawRRect(
-              RRect.fromRectAndRadius(rect, Radius.circular(radius)),
-              placeholderPaint,
-            );
+            canvas.save();
+            if (radius > 0) {
+              canvas.clipRRect(
+                RRect.fromRectAndRadius(rect, Radius.circular(radius)),
+              );
+            }
+            canvas.drawImageRect(frame.image, src, rect, imagePaint);
+            canvas.restore();
+
+            if (config.showTimestamps) {
+              _drawTimestampBadge(
+                canvas: canvas,
+                rect: rect,
+                label: formatTimestamp(frame.timestampSec),
+                tileWidth: tileW,
+              );
+            }
           } else {
-            canvas.drawRect(rect, placeholderPaint);
+            final placeholderPaint = Paint()
+              ..color = isLightBg
+                  ? Colors.black.withValues(alpha: 0.06)
+                  : Colors.white.withValues(alpha: 0.05);
+            if (radius > 0) {
+              canvas.drawRRect(
+                RRect.fromRectAndRadius(rect, Radius.circular(radius)),
+                placeholderPaint,
+              );
+            } else {
+              canvas.drawRect(rect, placeholderPaint);
+            }
           }
         }
       }
-    }
 
-    final picture = recorder.endRecording();
-    final rendered = await picture.toImage(totalW, totalH);
-    picture.dispose();
-    return rendered;
+      AppLogger.debug('composeToUiImage() calling recorder.endRecording()', tag: 'COMPOSE');
+      final picture = recorder.endRecording();
+      AppLogger.debug('composeToUiImage() calling picture.toImage($totalW, $totalH)', tag: 'COMPOSE');
+      final rendered = await picture.toImage(totalW, totalH);
+      AppLogger.debug('composeToUiImage() calling picture.dispose()', tag: 'COMPOSE');
+      picture.dispose();
+      AppLogger.info(
+        'composeToUiImage() DONE video="${item.name}" out=${rendered.width}x${rendered.height} in ${sw.elapsedMilliseconds}ms',
+        tag: 'COMPOSE',
+      );
+      return rendered;
+    } catch (e, st) {
+      AppLogger.error(
+        'composeToUiImage() FAILED video="${item.name}" canvas=${totalW}x$totalH',
+        e,
+        st,
+        'COMPOSE',
+      );
+      rethrow;
+    }
   }
 
   static double _computeHeaderHeight(double tileWidth) {
@@ -266,44 +303,76 @@ class ContactSheetComposer {
     required ThumbnailConfig config,
     required String outputPath,
   }) async {
-    final byteData =
-        await image.toByteData(format: ui.ImageByteFormat.rawRgba);
-    if (byteData == null) {
-      throw Exception('Failed to read image RGBA bytes');
-    }
-
+    final sw = Stopwatch()..start();
     final width = image.width;
     final height = image.height;
-    final rawBytes = byteData.buffer.asUint8List();
     final format = config.outputFormat;
     final quality = config.quality;
     final webpLossless = config.webpLossless;
 
-    final encoded = await Isolate.run<Uint8List>(() {
-      final im = img.Image.fromBytes(
-        width: width,
-        height: height,
-        bytes: rawBytes.buffer,
-        numChannels: 4,
-        order: img.ChannelOrder.rgba,
+    AppLogger.info(
+      'encodeAndSave() START out="$outputPath" size=${width}x$height format=${format.name} quality=$quality webpLossless=$webpLossless',
+      tag: 'ENCODE',
+    );
+
+    try {
+      AppLogger.debug('encodeAndSave() calling image.toByteData(rawRgba)', tag: 'ENCODE');
+      final byteData =
+          await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+      if (byteData == null) {
+        AppLogger.error('encodeAndSave() image.toByteData returned null', null, null, 'ENCODE');
+        throw Exception('Failed to read image RGBA bytes');
+      }
+
+      final rawBytes = byteData.buffer.asUint8List();
+      AppLogger.debug(
+        'encodeAndSave() rawRgba bytes=${rawBytes.length} (${(rawBytes.length / (1024 * 1024)).toStringAsFixed(2)}MB) in ${sw.elapsedMilliseconds}ms; spawning Isolate.run',
+        tag: 'ENCODE',
       );
 
-      return switch (format) {
-        OutputFormat.png => Uint8List.fromList(img.encodePng(im, level: 4)),
-        OutputFormat.jpg =>
-          Uint8List.fromList(img.encodeJpg(im, quality: quality)),
-        OutputFormat.webp => Uint8List.fromList(
-            img.encodeWebP(
-              im,
-              lossless: webpLossless,
-              quality: quality,
-            ),
-          ),
-        OutputFormat.bmp => Uint8List.fromList(img.encodeBmp(im)),
-        OutputFormat.tiff => Uint8List.fromList(img.encodeTiff(im)),
-      };
-    });
+      final encoded = await Isolate.run<Uint8List>(() {
+        final im = img.Image.fromBytes(
+          width: width,
+          height: height,
+          bytes: rawBytes.buffer,
+          numChannels: 4,
+          order: img.ChannelOrder.rgba,
+        );
 
-    await File(outputPath).writeAsBytes(encoded, flush: true);
+        return switch (format) {
+          OutputFormat.png => Uint8List.fromList(img.encodePng(im, level: 4)),
+          OutputFormat.jpg =>
+            Uint8List.fromList(img.encodeJpg(im, quality: quality)),
+          OutputFormat.webp => Uint8List.fromList(
+              img.encodeWebP(
+                im,
+                lossless: webpLossless,
+                quality: quality,
+              ),
+            ),
+          OutputFormat.bmp => Uint8List.fromList(img.encodeBmp(im)),
+          OutputFormat.tiff => Uint8List.fromList(img.encodeTiff(im)),
+        };
+      });
+
+      AppLogger.debug(
+        'encodeAndSave() Isolate.run encoded bytes=${encoded.length} (${(encoded.length / 1024).toStringAsFixed(1)}KB) at ${sw.elapsedMilliseconds}ms; writing file',
+        tag: 'ENCODE',
+      );
+
+      await File(outputPath).writeAsBytes(encoded, flush: true);
+      AppLogger.info(
+        'encodeAndSave() DONE out="$outputPath" bytes=${encoded.length} totalMs=${sw.elapsedMilliseconds}',
+        tag: 'ENCODE',
+      );
+    } catch (e, st) {
+      AppLogger.error(
+        'encodeAndSave() FAILED out="$outputPath" size=${width}x$height format=${format.name}',
+        e,
+        st,
+        'ENCODE',
+      );
+      rethrow;
+    }
   }
 }

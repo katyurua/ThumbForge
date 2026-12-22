@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:path/path.dart' as p;
 import '../models/thumbnail_config.dart';
+import 'app_logger.dart';
 
 class PortableStorage {
   PortableStorage._();
@@ -34,27 +35,52 @@ class PortableStorage {
   static String get logsDir => p.join(appDir, 'logs');
 
   static Future<ThumbnailConfig> loadConfig() async {
+    final path = configFilePath;
+    AppLogger.info('loadConfig() path=$path', tag: 'STORAGE');
     try {
-      final file = File(configFilePath);
-      if (await file.exists()) {
+      final file = File(path);
+      final exists = await file.exists();
+      AppLogger.debug('loadConfig() exists=$exists', tag: 'STORAGE');
+      if (exists) {
+        final stat = await file.stat();
         final raw = await file.readAsString();
+        AppLogger.debug(
+          'loadConfig() size=${stat.size} bytes, rawLength=${raw.length}',
+          tag: 'STORAGE',
+        );
         final decoded = jsonDecode(raw);
         if (decoded is Map<String, dynamic>) {
-          return ThumbnailConfig.fromJson(decoded);
+          final cfg = ThumbnailConfig.fromJson(decoded);
+          AppLogger.info('loadConfig() parsed successfully: ${cfg.toJson()}', tag: 'STORAGE');
+          return cfg;
+        } else {
+          AppLogger.warn(
+            'loadConfig() decoded JSON is not Map<String, dynamic>: ${decoded.runtimeType}',
+            tag: 'STORAGE',
+          );
         }
+      } else {
+        AppLogger.info('loadConfig() file not found, using default config', tag: 'STORAGE');
       }
-    } catch (_) {
-      // Fallback to default config if corrupted
+    } catch (e, st) {
+      AppLogger.error('loadConfig() failed, falling back to default config', e, st, 'STORAGE');
     }
     return const ThumbnailConfig();
   }
 
   static Future<void> saveConfig(ThumbnailConfig config) async {
+    final path = configFilePath;
+    final sw = Stopwatch()..start();
     try {
-      final file = File(configFilePath);
-      await file.writeAsString(config.toPrettyJson(), flush: true);
-    } catch (_) {
-      // Ignore write failure (e.g., read-only media)
+      final jsonStr = config.toPrettyJson();
+      final file = File(path);
+      await file.writeAsString(jsonStr, flush: true);
+      AppLogger.debug(
+        'saveConfig() saved ${jsonStr.length} chars to $path in ${sw.elapsedMilliseconds}ms',
+        tag: 'STORAGE',
+      );
+    } catch (e, st) {
+      AppLogger.error('saveConfig() failed for $path', e, st, 'STORAGE');
     }
   }
 
@@ -73,10 +99,20 @@ class PortableStorage {
             ? config.customOutputDir.trim()
             : defaultOutputDir;
     }
-    final dir = Directory(targetDir);
-    if (!await dir.exists()) {
-      await dir.create(recursive: true);
+    AppLogger.debug(
+      'ensureOutputDir() mode=${config.outputDirMode.name}, videoPath=$videoPath -> targetDir=$targetDir',
+      tag: 'STORAGE',
+    );
+    try {
+      final dir = Directory(targetDir);
+      if (!await dir.exists()) {
+        await dir.create(recursive: true);
+        AppLogger.info('ensureOutputDir() created directory: $targetDir', tag: 'STORAGE');
+      }
+      return targetDir;
+    } catch (e, st) {
+      AppLogger.error('ensureOutputDir() failed for $targetDir', e, st, 'STORAGE');
+      rethrow;
     }
-    return targetDir;
   }
 }

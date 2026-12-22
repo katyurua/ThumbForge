@@ -1,4 +1,5 @@
 import 'dart:ui' as ui;
+import '../services/app_logger.dart';
 
 enum DecoderBackend {
   keyframeFast,
@@ -52,7 +53,20 @@ class ExtractedFrame {
   final ui.Image image;
 
   void dispose() {
-    image.dispose();
+    try {
+      AppLogger.debug(
+        'ExtractedFrame.dispose() idx=$index ts=${timestampSec.toStringAsFixed(3)}',
+        tag: 'IMAGE',
+      );
+      image.dispose();
+    } catch (e, st) {
+      AppLogger.error(
+        'ExtractedFrame.dispose() failed idx=$index',
+        e,
+        st,
+        'IMAGE',
+      );
+    }
   }
 }
 
@@ -82,6 +96,14 @@ class VideoItem {
   String? decoderDetail;
 
   void disposeFrames() {
+    if (frames.isEmpty) {
+      extractedSignature = '';
+      return;
+    }
+    AppLogger.debug(
+      'VideoItem.disposeFrames() name="$name" count=${frames.length}',
+      tag: 'IMAGE',
+    );
     for (final f in frames) {
       f.dispose();
     }

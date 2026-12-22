@@ -3,6 +3,7 @@ import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../services/app_logger.dart';
 import '../state/app_controller.dart';
 import 'widgets/preview_pane.dart';
 import 'widgets/sidebar_panel.dart';
@@ -23,6 +24,7 @@ class _HomePageState extends State<HomePage> {
   @override
   void initState() {
     super.initState();
+    AppLogger.info('HomePage.initState()', tag: 'UI');
     _ctrl.addListener(_onChanged);
     unawaited(_ctrl.init());
   }
@@ -33,6 +35,7 @@ class _HomePageState extends State<HomePage> {
 
   @override
   void dispose() {
+    AppLogger.info('HomePage.dispose()', tag: 'UI');
     _ctrl.removeListener(_onChanged);
     _ctrl.dispose();
     _focusNode.dispose();
@@ -40,39 +43,57 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _pickVideos() async {
-    final typeGroup = XTypeGroup(
-      label: _ctrl.strings.videoFileTypeLabel,
-      extensions: [
-        'mp4',
-        'mkv',
-        'avi',
-        'mov',
-        'wmv',
-        'flv',
-        'webm',
-        'm4v',
-        'ts',
-        'mts',
-        'm2ts',
-        'mpg',
-        'mpeg',
-        '3gp',
-      ],
-    );
-    final files = await openFiles(acceptedTypeGroups: [typeGroup]);
-    if (files.isNotEmpty) {
-      await _ctrl.addVideoPaths(files.map((f) => f.path).toList());
+    AppLogger.info('HomePage._pickVideos() opening file selector', tag: 'UI');
+    try {
+      final typeGroup = XTypeGroup(
+        label: _ctrl.strings.videoFileTypeLabel,
+        extensions: [
+          'mp4',
+          'mkv',
+          'avi',
+          'mov',
+          'wmv',
+          'flv',
+          'webm',
+          'm4v',
+          'ts',
+          'mts',
+          'm2ts',
+          'mpg',
+          'mpeg',
+          '3gp',
+        ],
+      );
+      final files = await openFiles(acceptedTypeGroups: [typeGroup]);
+      AppLogger.info(
+        'HomePage._pickVideos() selected ${files.length} file(s): ${files.map((f) => f.path).toList()}',
+        tag: 'UI',
+      );
+      if (files.isNotEmpty) {
+        await _ctrl.addVideoPaths(files.map((f) => f.path).toList());
+      }
+    } catch (e, st) {
+      AppLogger.error('HomePage._pickVideos() failed', e, st, 'UI');
     }
   }
 
   Future<void> _handleDrop(DropDoneDetails details) async {
+    AppLogger.info(
+      'HomePage._handleDrop() received ${details.files.length} item(s)',
+      tag: 'UI',
+    );
     setState(() => _isDraggingOver = false);
-    final paths = details.files
-        .map((f) => f.path)
-        .where((p) => p.isNotEmpty)
-        .toList();
-    if (paths.isNotEmpty) {
-      await _ctrl.addVideoPaths(paths);
+    try {
+      final paths = details.files
+          .map((f) => f.path)
+          .where((p) => p.isNotEmpty)
+          .toList();
+      AppLogger.info('HomePage._handleDrop() valid paths: $paths', tag: 'UI');
+      if (paths.isNotEmpty) {
+        await _ctrl.addVideoPaths(paths);
+      }
+    } catch (e, st) {
+      AppLogger.error('HomePage._handleDrop() failed', e, st, 'UI');
     }
   }
 
@@ -84,15 +105,23 @@ class _HomePageState extends State<HomePage> {
       onKeyEvent: (event) {
         if (event is KeyDownEvent) {
           if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
+            AppLogger.debug('KeyDown arrowLeft', tag: 'UI');
             _ctrl.previousVideo();
           } else if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
+            AppLogger.debug('KeyDown arrowRight', tag: 'UI');
             _ctrl.nextVideo();
           }
         }
       },
       child: DropTarget(
-        onDragEntered: (_) => setState(() => _isDraggingOver = true),
-        onDragExited: (_) => setState(() => _isDraggingOver = false),
+        onDragEntered: (_) {
+          AppLogger.debug('DropTarget onDragEntered', tag: 'UI');
+          setState(() => _isDraggingOver = true);
+        },
+        onDragExited: (_) {
+          AppLogger.debug('DropTarget onDragExited', tag: 'UI');
+          setState(() => _isDraggingOver = false);
+        },
         onDragDone: _handleDrop,
         child: Scaffold(
           body: Stack(

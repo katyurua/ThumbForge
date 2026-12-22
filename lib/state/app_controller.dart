@@ -67,19 +67,28 @@ class AppController extends ChangeNotifier {
       '${config.columns}x${config.rows}_w${config.effectiveTileWidth}_acc${config.accurateMode}_int${config.intervalSeconds}_gpu${config.selectedGpuId}_dm${config.selectedDecodeMode.name}_sc${config.scaleBackend.name}_sk${config.seekStrategy.name}_pp${config.pipeFormat.name}_dl${config.hwDownloadFormat.name}_wc${config.workerConcurrency}';
 
   Future<void> init() async {
-    config = await PortableStorage.loadConfig();
-    AppLogger.info('Loaded config: ${config.toJson()}');
-    detectedGpus = await GpuDetector.detect();
-    await refreshFfmpeg();
+    AppLogger.info('AppController.init() START', tag: 'CTRL');
+    try {
+      config = await PortableStorage.loadConfig();
+      AppLogger.info('Loaded config: ${config.toJson()}', tag: 'CTRL');
+      detectedGpus = await GpuDetector.detect();
+      AppLogger.info('AppController.init() GPU count=${detectedGpus.length}', tag: 'CTRL');
+      await refreshFfmpeg();
+      AppLogger.info('AppController.init() DONE', tag: 'CTRL');
+    } catch (e, st) {
+      AppLogger.error('AppController.init() FAILED', e, st, 'CTRL');
+    }
   }
 
   Future<void> refreshFfmpeg() async {
+    AppLogger.info('refreshFfmpeg() START', tag: 'CTRL');
     isCheckingFfmpeg = true;
     notifyListeners();
     ffmpegInfo = await FfmpegLocator.detect();
     isCheckingFfmpeg = false;
     AppLogger.info(
-      'FFmpeg status=${ffmpegInfo.source.name}, path=${ffmpegInfo.ffmpegPath}, version=${ffmpegInfo.version}',
+      'FFmpeg status=${ffmpegInfo.source.name}, path=${ffmpegInfo.ffmpegPath}, ffprobe=${ffmpegInfo.ffprobePath}, version=${ffmpegInfo.version}',
+      tag: 'CTRL',
     );
     notifyListeners();
     if (ffmpegInfo.isReady && currentVideo != null) {
@@ -91,21 +100,28 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> addVideoPaths(List<String> rawPaths) async {
+    AppLogger.info('addVideoPaths() rawPaths=${rawPaths.length}: $rawPaths', tag: 'CTRL');
     final expanded = <String>[];
     for (final raw in rawPaths) {
-      final type = FileSystemEntity.typeSync(raw);
-      if (type == FileSystemEntityType.directory) {
-        final dir = Directory(raw);
-        await for (final entity in dir.list(recursive: true, followLinks: false)) {
-          if (entity is File && _isVideoFile(entity.path)) {
-            expanded.add(entity.path);
+      try {
+        final type = FileSystemEntity.typeSync(raw);
+        AppLogger.debug('addVideoPaths() "$raw" type=$type', tag: 'CTRL');
+        if (type == FileSystemEntityType.directory) {
+          final dir = Directory(raw);
+          await for (final entity in dir.list(recursive: true, followLinks: false)) {
+            if (entity is File && _isVideoFile(entity.path)) {
+              expanded.add(entity.path);
+            }
           }
+        } else if (type == FileSystemEntityType.file && _isVideoFile(raw)) {
+          expanded.add(raw);
         }
-      } else if (type == FileSystemEntityType.file && _isVideoFile(raw)) {
-        expanded.add(raw);
+      } catch (e, st) {
+        AppLogger.error('addVideoPaths() error scanning "$raw"', e, st, 'CTRL');
       }
     }
 
+    AppLogger.debug('addVideoPaths() expanded count=${expanded.length}', tag: 'CTRL');
     if (expanded.isEmpty) {
       statusMessage = strings.msgNoSupportedVideos;
       notifyListeners();
@@ -124,6 +140,7 @@ class AppController extends ChangeNotifier {
     }
 
     if (added == 0) {
+      AppLogger.info('addVideoPaths() all files already in list', tag: 'CTRL');
       statusMessage = strings.msgAlreadyInList;
       notifyListeners();
       return;
@@ -133,7 +150,7 @@ class AppController extends ChangeNotifier {
       currentIndex = 0;
     }
     statusMessage = strings.msgAddedVideos(added);
-    AppLogger.info('Added $added videos (total=${videos.length})');
+    AppLogger.info('Added $added videos (total=${videos.length}, currentIndex=$currentIndex)', tag: 'CTRL');
     notifyListeners();
 
     if (wasEmpty || currentVideo != null) {
@@ -154,6 +171,7 @@ class AppController extends ChangeNotifier {
   void selectIndex(int index) {
     if (videos.isEmpty) return;
     currentIndex = index.clamp(0, videos.length - 1);
+    AppLogger.info('selectIndex($index) -> $currentIndex ("${currentVideo?.name}")', tag: 'CTRL');
     notifyListeners();
     unawaited(_ensureCurrentPreview(forceExtract: false));
   }
@@ -161,6 +179,7 @@ class AppController extends ChangeNotifier {
   void previousVideo() {
     if (videos.length <= 1) return;
     currentIndex = (currentIndex - 1 + videos.length) % videos.length;
+    AppLogger.info('previousVideo() -> $currentIndex ("${currentVideo?.name}")', tag: 'CTRL');
     notifyListeners();
     unawaited(_ensureCurrentPreview(forceExtract: false));
   }
@@ -168,6 +187,7 @@ class AppController extends ChangeNotifier {
   void nextVideo() {
     if (videos.length <= 1) return;
     currentIndex = (currentIndex + 1) % videos.length;
+    AppLogger.info('nextVideo() -> $currentIndex ("${currentVideo?.name}")', tag: 'CTRL');
     notifyListeners();
     unawaited(_ensureCurrentPreview(forceExtract: false));
   }
@@ -175,6 +195,7 @@ class AppController extends ChangeNotifier {
   void removeVideoAt(int index) {
     if (index < 0 || index >= videos.length) return;
     final removed = videos.removeAt(index);
+    AppLogger.info('removeVideoAt($index) name="${removed.name}"', tag: 'CTRL');
     removed.disposeFrames();
     if (videos.isEmpty) {
       _preGenToken?.cancel();
@@ -191,6 +212,7 @@ class AppController extends ChangeNotifier {
   }
 
   void clearVideos() {
+    AppLogger.info('clearVideos() clearing ${videos.length} video(s)', tag: 'CTRL');
     _activeExtractToken?.cancel();
     _preGenToken?.cancel();
     isPreGenerating = false;
@@ -211,6 +233,14 @@ class AppController extends ChangeNotifier {
     config = next;
     final nextSig = currentExtractionSignature;
     final needReExtract = prevSig != nextSig;
+
+    AppLogger.debug(
+      'updateConfig() needReExtract=$needReExtract debounce=$debounceExtract sig="$nextSig"',
+      tag: 'CTRL',
+    );
+    if (needReExtract) {
+      AppLogger.info('Config signature changed: "$prevSig" -> "$nextSig"', tag: 'CTRL');
+    }
 
     unawaited(PortableStorage.saveConfig(config));
     notifyListeners();
@@ -240,6 +270,7 @@ class AppController extends ChangeNotifier {
       if (debounceExtract) {
         _extractDebounce?.cancel();
         _extractDebounce = Timer(const Duration(milliseconds: 220), () {
+          AppLogger.debug('updateConfig() debounce fired', tag: 'CTRL');
           unawaited(_ensureCurrentPreview(forceExtract: true));
           if (config.autoGenerateAllPreviews && videos.length > 1) {
             unawaited(_startPreGeneratingAll());
@@ -255,11 +286,22 @@ class AppController extends ChangeNotifier {
 
   Future<void> _ensureCurrentPreview({required bool forceExtract}) async {
     final item = currentVideo;
-    if (item == null || !ffmpegInfo.isReady) return;
+    if (item == null || !ffmpegInfo.isReady) {
+      AppLogger.debug(
+        '_ensureCurrentPreview() skipped (item=${item?.name}, ffmpegReady=${ffmpegInfo.isReady})',
+        tag: 'CTRL',
+      );
+      return;
+    }
 
     final sig = currentExtractionSignature;
     final needExtract =
         forceExtract || item.frames.isEmpty || item.extractedSignature != sig;
+
+    AppLogger.info(
+      '_ensureCurrentPreview() video="${item.name}" force=$forceExtract needExtract=$needExtract cachedFrames=${item.frames.length}',
+      tag: 'CTRL',
+    );
 
     if (!needExtract) {
       await _recomposePreviewOnly();
@@ -301,6 +343,7 @@ class AppController extends ChangeNotifier {
         token: token,
       );
       if (token.isCancelled) {
+        AppLogger.debug('_ensureCurrentPreview() cancelled post-extract, disposing ${res.frames.length} frames', tag: 'CTRL');
         for (final f in res.frames) {
           f.dispose();
         }
@@ -315,7 +358,8 @@ class AppController extends ChangeNotifier {
       item.extractionMs = sw.elapsedMilliseconds;
       item.isLoading = false;
       AppLogger.info(
-        'Extracted ${res.frames.length} frames for ${item.name} in ${item.extractionMs}ms (${res.backend.name})',
+        'Extracted ${res.frames.length} frames for ${item.name} in ${item.extractionMs}ms (${res.backend.name} / ${res.decoderDetail})',
+        tag: 'CTRL',
       );
       notifyListeners();
 
@@ -324,7 +368,7 @@ class AppController extends ChangeNotifier {
       if (token.isCancelled) return;
       item.isLoading = false;
       item.error = e.toString();
-      AppLogger.error('Preview extraction failed for ${item.name}', e, st);
+      AppLogger.error('Preview extraction failed for ${item.name}', e, st, 'CTRL');
       notifyListeners();
     }
   }
@@ -332,6 +376,7 @@ class AppController extends ChangeNotifier {
   Future<void> _startPreGeneratingAll() async {
     if (!ffmpegInfo.isReady || videos.length <= 1) return;
 
+    AppLogger.info('_startPreGeneratingAll() total=${videos.length}', tag: 'CTRL');
     _preGenToken?.cancel();
     final token = CancellationToken();
     _preGenToken = token;
@@ -364,6 +409,7 @@ class AppController extends ChangeNotifier {
       }
 
       try {
+        AppLogger.debug('Pre-gen [${i + 1}/${videos.length}] "${item.name}"', tag: 'CTRL');
         item.metadata ??= await ThumbnailExtractor.probeVideo(
           ffmpegInfo.ffprobePath!,
           item.path,
@@ -399,13 +445,17 @@ class AppController extends ChangeNotifier {
         item.frames = res.frames;
         item.extractedSignature = sig;
         item.decoderBackend = res.backend;
-      item.decoderDetail = res.decoderDetail;
+        item.decoderDetail = res.decoderDetail;
         item.extractionMs = sw.elapsedMilliseconds;
+        AppLogger.info(
+          'Pre-gen [${i + 1}/${videos.length}] DONE "${item.name}" frames=${res.frames.length} ms=${item.extractionMs}',
+          tag: 'CTRL',
+        );
         if (i == currentIndex) {
           unawaited(_recomposePreviewOnly());
         }
       } catch (e, st) {
-        AppLogger.error('Pre-generation failed for ${item.name}', e, st);
+        AppLogger.error('Pre-generation failed for ${item.name}', e, st, 'CTRL');
       }
       preGenDone++;
       notifyListeners();
@@ -413,6 +463,7 @@ class AppController extends ChangeNotifier {
 
     if (!token.isCancelled) {
       isPreGenerating = false;
+      AppLogger.info('_startPreGeneratingAll() COMPLETED', tag: 'CTRL');
       notifyListeners();
     }
   }
@@ -422,6 +473,10 @@ class AppController extends ChangeNotifier {
     if (item == null || item.frames.isEmpty) return;
 
     final genId = ++_previewGenerationId;
+    AppLogger.debug(
+      '_recomposePreviewOnly() START genId=$genId video="${item.name}" frames=${item.frames.length}',
+      tag: 'CTRL',
+    );
     isRenderingPreview = true;
     notifyListeners();
 
@@ -431,10 +486,21 @@ class AppController extends ChangeNotifier {
         config: config,
       );
       if (genId != _previewGenerationId) {
+        AppLogger.debug(
+          '_recomposePreviewOnly() stale genId=$genId (latest=$_previewGenerationId), disposing image',
+          tag: 'CTRL',
+        );
         img.dispose();
         return;
       }
       _replacePreviewImage(img);
+    } catch (e, st) {
+      AppLogger.error(
+        '_recomposePreviewOnly() FAILED genId=$genId video="${item.name}"',
+        e,
+        st,
+        'CTRL',
+      );
     } finally {
       if (genId == _previewGenerationId) {
         isRenderingPreview = false;
@@ -445,13 +511,23 @@ class AppController extends ChangeNotifier {
 
   void _replacePreviewImage(ui.Image? next) {
     final old = previewImage;
+    AppLogger.debug(
+      '_replacePreviewImage() old=${old != null ? '${old.width}x${old.height}' : 'null'} -> next=${next != null ? '${next.width}x${next.height}' : 'null'}',
+      tag: 'IMAGE',
+    );
     previewImage = next;
     if (old != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         Future<void>.delayed(const Duration(milliseconds: 60), () {
           try {
+            AppLogger.debug(
+              'Delayed dispose old previewImage ${old.width}x${old.height}',
+              tag: 'IMAGE',
+            );
             old.dispose();
-          } catch (_) {}
+          } catch (e, st) {
+            AppLogger.error('Delayed dispose old previewImage failed', e, st, 'IMAGE');
+          }
         });
       });
     }
@@ -461,6 +537,7 @@ class AppController extends ChangeNotifier {
     final item = currentVideo;
     if (item == null || !ffmpegInfo.isReady || isExporting) return null;
 
+    AppLogger.info('exportCurrent() START video="${item.name}"', tag: 'EXPORT');
     isExporting = true;
     exportDone = 0;
     exportTotal = 1;
@@ -472,11 +549,11 @@ class AppController extends ChangeNotifier {
       final outPath = await _exportSingleVideo(item);
       exportDone = 1;
       statusMessage = strings.msgExportSuccess(sw.elapsedMilliseconds, outPath);
-      AppLogger.info('Exported single: $outPath in ${sw.elapsedMilliseconds}ms');
+      AppLogger.info('Exported single: $outPath in ${sw.elapsedMilliseconds}ms', tag: 'EXPORT');
       return outPath;
     } catch (e, st) {
       statusMessage = strings.msgExportFailed(e.toString());
-      AppLogger.error('Export failed for ${item.name}', e, st);
+      AppLogger.error('Export failed for ${item.name}', e, st, 'EXPORT');
       return null;
     } finally {
       isExporting = false;
@@ -487,6 +564,7 @@ class AppController extends ChangeNotifier {
   Future<void> exportAll() async {
     if (videos.isEmpty || !ffmpegInfo.isReady || isExporting) return;
 
+    AppLogger.info('exportAll() START count=${videos.length}', tag: 'EXPORT');
     isExporting = true;
     exportDone = 0;
     exportTotal = videos.length;
@@ -505,10 +583,13 @@ class AppController extends ChangeNotifier {
       }
       statusMessage =
           strings.msgBatchDone(success, videos.length, (sw.elapsedMilliseconds / 1000).toStringAsFixed(2));
-      AppLogger.info('Batch export complete: $success/${videos.length} in ${sw.elapsedMilliseconds}ms');
+      AppLogger.info(
+        'Batch export complete: $success/${videos.length} in ${sw.elapsedMilliseconds}ms',
+        tag: 'EXPORT',
+      );
     } catch (e, st) {
       statusMessage = strings.msgBatchInterrupted(success, videos.length, e.toString());
-      AppLogger.error('Batch export failed', e, st);
+      AppLogger.error('Batch export failed at $success/${videos.length}', e, st, 'EXPORT');
     } finally {
       isExporting = false;
       notifyListeners();
@@ -523,6 +604,7 @@ class AppController extends ChangeNotifier {
 
     final sig = currentExtractionSignature;
     if (item.frames.isEmpty || item.extractedSignature != sig) {
+      AppLogger.debug('_exportSingleVideo() extracting frames for "${item.name}"', tag: 'EXPORT');
       final res = await ThumbnailExtractor.extractFrames(
         ffmpegPath: ffmpegInfo.ffmpegPath!,
         videoPath: item.path,
@@ -565,12 +647,14 @@ class AppController extends ChangeNotifier {
       );
       return outPath;
     } finally {
+      AppLogger.debug('_exportSingleVideo() disposing sheet image', tag: 'IMAGE');
       sheet.dispose();
     }
   }
 
   @override
   void dispose() {
+    AppLogger.info('AppController.dispose()', tag: 'CTRL');
     _extractDebounce?.cancel();
     _activeExtractToken?.cancel();
     _preGenToken?.cancel();

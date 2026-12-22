@@ -37,65 +37,94 @@ class GpuDetector {
   GpuDetector._();
 
   static Future<List<GpuDevice>> detect() async {
+    AppLogger.info('GpuDetector.detect() started (isWindows=${Platform.isWindows})', tag: 'GPU');
     if (!Platform.isWindows) return const [];
 
+    final sw = Stopwatch()..start();
     try {
+      const cmd =
+          'Get-CimInstance Win32_VideoController | Select-Object Name,AdapterCompatibility,PNPDeviceID | ConvertTo-Json -Compress';
+      AppLogger.debug('Executing powershell command: $cmd', tag: 'GPU');
       final result = await Process.run('powershell', [
         '-NoProfile',
         '-NonInteractive',
         '-Command',
-        'Get-CimInstance Win32_VideoController | Select-Object Name,AdapterCompatibility,PNPDeviceID | ConvertTo-Json -Compress',
+        cmd,
       ]);
 
+      final rawStdout = (result.stdout as String? ?? '').trim();
+      final rawStderr = (result.stderr as String? ?? '').trim();
+      AppLogger.debug(
+        'PowerShell GPU query exitCode=${result.exitCode} in ${sw.elapsedMilliseconds}ms | stdout="$rawStdout" | stderr="$rawStderr"',
+        tag: 'GPU',
+      );
+
       if (result.exitCode != 0) {
-        AppLogger.warn('GPU detection failed: ${result.stderr}');
+        AppLogger.warn('GPU detection failed: $rawStderr', tag: 'GPU');
         return const [];
       }
 
-      final raw = (result.stdout as String).trim();
-      if (raw.isEmpty) return const [];
+      if (rawStdout.isEmpty) {
+        AppLogger.warn('GPU detection returned empty stdout', tag: 'GPU');
+        return const [];
+      }
 
-      final decoded = jsonDecode(raw);
+      final decoded = jsonDecode(rawStdout);
       final List<dynamic> list = decoded is List ? decoded : [decoded];
+      AppLogger.debug('GPU JSON decoded item count=${list.length}', tag: 'GPU');
 
       final devices = <GpuDevice>[];
       int idx = 0;
       for (final item in list) {
-        if (item is! Map<String, dynamic>) continue;
+        if (item is! Map<String, dynamic>) {
+          AppLogger.debug('Skipping non-map GPU item: $item', tag: 'GPU');
+          continue;
+        }
         final name = (item['Name'] as String? ?? '').trim();
         final compat = (item['AdapterCompatibility'] as String? ?? '').trim();
         final pnp = (item['PNPDeviceID'] as String? ?? '').trim();
-        if (name.isEmpty) continue;
+        if (name.isEmpty) {
+          AppLogger.debug('Skipping empty-name GPU item: $item', tag: 'GPU');
+          continue;
+        }
 
         final lower = '$name $compat'.toLowerCase();
         // Skip software/virtual display adapters
         if (lower.contains('microsoft basic') ||
             lower.contains('remote') ||
             lower.contains('virtual')) {
+          AppLogger.debug(
+            'Skipping virtual/basic adapter: name="$name", compat="$compat", pnp="$pnp"',
+            tag: 'GPU',
+          );
           continue;
         }
 
         final vendor = detectVendor(name, compat);
         final integrated = _looksIntegrated(vendor, lower);
 
-        devices.add(
-          GpuDevice(
-            adapterIndex: idx,
-            name: name,
-            vendor: vendor,
-            pnpDeviceId: pnp,
-            isIntegrated: integrated,
-          ),
+        final dev = GpuDevice(
+          adapterIndex: idx,
+          name: name,
+          vendor: vendor,
+          pnpDeviceId: pnp,
+          isIntegrated: integrated,
+        );
+        devices.add(dev);
+        AppLogger.info(
+          'GPU[$idx]: name="$name", compat="$compat", vendor=${vendor.label}, isIntegrated=$integrated, pnp="$pnp"',
+          tag: 'GPU',
         );
         idx++;
       }
 
       AppLogger.info(
-        'Detected ${devices.length} GPU(s): ${devices.map((e) => e.displayLabel).join(', ')}',
+        'Detected ${devices.length} GPU(s) in ${sw.elapsedMilliseconds}ms: ${devices.map((e) => e.displayLabel).join(', ')}',
+        tag: 'GPU',
       );
       return devices;
     } catch (e, st) {
-      AppLogger.error('GPU detection error', e, st);
+      AppLogger.error('GPU detection error', e, st, 'GPU');
       return const [];
     }
   }
